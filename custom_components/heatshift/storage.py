@@ -21,6 +21,18 @@ class Journal:
         with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
             yield db
 
+    def recent_source(self, thermostat, now):
+        """One-time upgrade check. Do not initialize a missing or empty journal."""
+        with self.connect() as db:
+            row = db.execute("SELECT value FROM record WHERE name='sources'").fetchone()
+            stamp = db.execute("SELECT max(ts) FROM samples").fetchone()[0]
+            return (
+                row is not None
+                and json.loads(row[0]).get("thermostat") == thermostat
+                and stamp is not None
+                and 0 <= now - stamp <= 1800
+            )
+
     def init(self, sources):
         with self.connect() as db:
             db.executescript("""

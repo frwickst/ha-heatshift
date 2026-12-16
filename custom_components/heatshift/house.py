@@ -183,7 +183,9 @@ class House:
                 return
             entries = self.hass.config_entries.async_entries(DOMAIN)
             active = [e for e in entries if e.state == ConfigEntryState.LOADED]
-            if any(z.armed or z.owned or z.pause.record for z in (e.runtime_data for e in active)):
+            if any(
+                z.requested or z.owned or z.pause.record for z in (e.runtime_data for e in active)
+            ):
                 raise ValueError(
                     "Disarm all zones and wait for restoration before changing sources."
                 )
@@ -209,7 +211,7 @@ class House:
                 if e.state != ConfigEntryState.LOADED:
                     continue
                 z = e.runtime_data
-                if z.armed or z.owned or z.pause.record:
+                if z.requested or z.owned or z.pause.record:
                     raise ValueError(
                         "Disarm all zones and wait for restoration before editing defaults."
                     )

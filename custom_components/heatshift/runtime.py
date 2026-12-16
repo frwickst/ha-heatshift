@@ -7,6 +7,8 @@ import logging
 from dataclasses import replace
 from zoneinfo import ZoneInfo
 
+from homeassistant.core import CoreState
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
@@ -14,6 +16,7 @@ from . import comparison, tariff
 from .calibration import from_recorder
 from .coast import assess
 from .const import DEFAULTS, DOMAIN, SOURCES
+from .control import ControlState, journal
 from .cooling import Cooling, learn_cooling, prior_duty
 from .energy import daily, priced, projection, rating, sample_watts
 from .house import house
@@ -22,14 +25,9 @@ from .observer import Observer
 from .pause import Pause, capable
 from .planner import ACTIVE, MODES, make_slots, plan
 from .savings import readiness, review_required
-from .storage import Journal
 from .thermal import STEP, Validation, fit, initial, number, quarters, validate
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def journal(hass, entry):
-    return Journal(hass.config.path(".storage", f"{DOMAIN}_{entry.entry_id}.sqlite"))
 
 
 def learn(rows, rated):
@@ -42,34 +40,49 @@ def at_night(hour, start, end):
 
 
 class Master:
-    """One explicit, session-only gate shared across every config entry."""
+    """Shared enablement survives restarts independently of profile and permission."""
 
-    def __init__(self):
+    def __init__(self, hass):
+        self.saved = ControlState(hass)
         self.enabled = False
         self.lock = asyncio.Lock()
         self.control_lock = asyncio.Lock()
         self.reservations = {}
         self.zones = set()
 
+    async def load(self):
+        async with self.lock:
+            if not self.saved.loaded:
+                await self.saved.load()
+                self.enabled = self.saved.enabled
+
     async def set_enabled(self, value):
         async with self.lock:
-            if value is self.enabled:
+            if self.saved.loaded and value is self.enabled:
                 return
             # Close the gate before waiting for a running planner or journal write.
             self.enabled = value
             zones = list(self.zones)
             for zone in zones:
                 zone.armed = False
+                zone.resuming = False
             if value:
                 try:
+                    await self.saved.set_master(True)
                     for zone in zones:
                         await zone.activate()
                 except BaseException:
                     self.enabled = False
-                    await self.stop_all(zones)
+                    try:
+                        await self.saved.set_master(False)
+                    finally:
+                        await self.stop_all(zones)
                     raise
             else:
-                await self.stop_all(zones)
+                try:
+                    await self.saved.set_master(False)
+                finally:
+                    await self.stop_all(zones)
 
     async def stop_all(self, zones):
         # Give every circuit a chance to release an owned target or pause.
@@ -80,7 +93,9 @@ class Master:
 
 
 def master(hass):
-    return hass.data.setdefault(DOMAIN, Master())
+    if DOMAIN not in hass.data:
+        hass.data[DOMAIN] = Master(hass)
+    return hass.data[DOMAIN]
 
 
 class Zone(DataUpdateCoordinator):
@@ -96,6 +111,8 @@ class Zone(DataUpdateCoordinator):
         self.reservations = self.master.reservations
         self.mode = "learning"
         self.armed = False
+        self.resuming = False
+        self.starting = False
         self.owned = None
         self.forecast = {}
         self.last_weather = None
@@ -142,14 +159,57 @@ class Zone(DataUpdateCoordinator):
         self.mode = meta.get("mode", "learning")
         if self.mode not in MODES:
             self.mode = "learning"
+        async with self.master.lock:
+            uid = self.entry.entry_id
+            selected = self.master.saved.zones.get(uid)
+            self.resuming = bool(
+                self.master.enabled
+                and selected == self.cfg["thermostat"]
+                and self.mode in ACTIVE
+                and self.cfg["allow_control"]
+                and self.cfg.get("price")
+                and self.cfg.get("outside")
+            )
+            if selected and not self.resuming:
+                await self.master.saved.select(uid)
+            if self.hass.state is CoreState.running:
+                await self.ready()
+            else:
+                self.starting = True
+                self.async_set_updated_data(
+                    {"status": "waiting for Home Assistant" if self.master.enabled else "disabled"}
+                )
+                self.entry.async_on_unload(async_at_started(self.hass, self.after_start))
+            self.master.zones.add(self)
+
+    async def after_start(self, hass):
+        async with self.master.lock:
+            if not self.closed:
+                self.starting = False
+                await self.ready()
+
+    async def ready(self):
+        # Resolve earlier ownership before asking the current plan for a new target.
         if self.owned or self.pause.record:
             await self.release()
-        async with self.master.lock:
-            if self.master.enabled:
-                await self.activate()
-            else:
-                self.show_disabled()
-            self.master.zones.add(self)
+        if self.master.enabled:
+            await self.activate()
+        else:
+            self.show_disabled()
+
+    @property
+    def requested(self):
+        return self.armed or self.resuming
+
+    async def save_selection(self):
+        await self.master.saved.select(
+            self.entry.entry_id,
+            self.cfg["thermostat"] if self.requested and self.master.enabled else None,
+        )
+
+    async def retry_start(self, when):
+        if self.resuming and not self.starting and self.master.enabled:
+            await self.tick(when, force=True)
 
     def show_disabled(self):
         self.observer.stop()
@@ -169,7 +229,7 @@ class Zone(DataUpdateCoordinator):
                 self.show_disabled()
 
     async def activate(self):
-        if self.closed or not self.master.enabled:
+        if self.closed or self.starting or not self.master.enabled:
             return
         now = int(dt_util.utcnow().timestamp()) // 300 * 300
         rows = await self.work(self.db.samples, now)
@@ -202,8 +262,6 @@ class Zone(DataUpdateCoordinator):
             self.observer.stop()
             self.closed = True
             self.master.zones.discard(self)
-            if not self.master.zones and not house(self.hass).updating:
-                self.master.enabled = False
             self.reservations.pop(self.entry.entry_id, None)
             return True
 
@@ -239,6 +297,7 @@ class Zone(DataUpdateCoordinator):
                     raise ValueError(
                         "Select an active profile and enable control in the zone configuration first"
                     )
+                self.resuming = False
                 self.armed = arm
                 self.expected = (
                     number(self.climate.attributes.get("temperature"))
@@ -247,7 +306,10 @@ class Zone(DataUpdateCoordinator):
                 )
                 self.notice = ""
                 if not arm:
-                    await self.release()
+                    try:
+                        await self.save_selection()
+                    finally:
+                        await self.release()
             if retrain:
                 self.last_train = None
                 self.last_check = None
@@ -298,7 +360,7 @@ class Zone(DataUpdateCoordinator):
         if not self.owned:
             return
         cl = self.climate
-        if not cl or cl.state in ("unknown", "unavailable"):
+        if not cl or cl.state in ("unknown", "unavailable") or cl.attributes.get("restored"):
             return
         current = number(cl.attributes.get("temperature"))
         if current is None:
@@ -324,13 +386,14 @@ class Zone(DataUpdateCoordinator):
             self.notice = ""
 
     async def suspend(self, why):
+        self.resuming = False
         self.armed = False
         self.notice = why
         await self.release()
 
     async def tick(self, when=None, force=False):
         async with self.lock:
-            if self.closed:
+            if self.closed or self.starting:
                 return
             if not self.master.enabled:
                 # A pause owned before shutdown must never strand a heater in Off.
@@ -340,10 +403,15 @@ class Zone(DataUpdateCoordinator):
                 return
             try:
                 stamp = when or dt_util.utcnow()
+                if self.resuming:
+                    if not await self.can_resume(stamp):
+                        return
+                    force = True
                 await self.refresh_zone(stamp, force)
             except Exception:
                 _LOGGER.exception("Zone processing failed, disarming")
                 self.armed = False
+                self.resuming = False
                 self.notice = "processing error"
                 self.async_set_updated_data({"status": "processing error"})
                 await self.release()
@@ -358,6 +426,51 @@ class Zone(DataUpdateCoordinator):
                     controls.pop(ts, None)
                 elif not force and stamp.timestamp() - ts <= 25:
                     controls[ts] = self.expected
+
+            finally:
+                await self.save_selection()
+
+    async def can_resume(self, when):
+        """Wait for actual device states. Never adopt a changed target as a baseline."""
+
+        def waiting(reason):
+            self.async_set_updated_data({"status": "waiting to resume · " + reason})
+            return False
+
+        if self.pause.record or self.owned:
+            await self.release()
+            if self.pause.record or self.owned:
+                return waiting("restoring thermostat")
+        cfg = self.cfg
+        cl = self.climate
+        if not cl or cl.attributes.get("restored") or cl.state in ("unknown", "unavailable"):
+            return waiting("thermostat")
+        target = number(cl.attributes.get("temperature"))
+        if cl.state == "heat" and target is None:
+            return waiting("target")
+        if (
+            cl.state != "heat"
+            or abs(target - cfg["base"]) > 0.05
+            or self.notice.startswith("manual")
+        ):
+            self.resuming = False
+            self.notice = "manual override"
+            self.async_set_updated_data({"status": self.notice})
+            return False
+        for key in ("outside", "price", "air", "meter", "demand", "load", "home"):
+            if not (entity := cfg.get(key)):
+                continue
+            state = self.hass.states.get(entity)
+            if (
+                not state
+                or state.attributes.get("restored")
+                or state.state in ("unknown", "unavailable")
+            ):
+                return waiting(key)
+        if not self.master.enabled or not self.resuming:
+            return False
+        self.expected = target
+        return True
 
     async def refresh_zone(self, when, force):
         ts = int(when.timestamp()) // 300 * 300
@@ -386,14 +499,18 @@ class Zone(DataUpdateCoordinator):
         sun = next((v[1] for stamp, v in self.forecast.items() if stamp <= ts < stamp + 3600), 0.0)
         obs, reason = read(source, ts, cfg, quotes.get(start), sun)
         if obs is None:
+            if self.resuming:
+                self.async_set_updated_data({"status": "waiting to resume · " + reason})
+                return
             if self.armed:
                 await self.suspend(reason)
             self.async_set_updated_data({"status": reason})
             return
         cl = source[cfg["thermostat"]]
         pol = policy(cfg, cl)
-        if self.armed and (self.expected is None or abs(obs.target - self.expected) > 0.05):
+        if self.requested and (self.expected is None or abs(obs.target - self.expected) > 0.05):
             self.armed = False
+            self.resuming = False
             await self.forget()
             self.notice = "manual override"
         if ts != self.last_sample:
@@ -469,14 +586,14 @@ class Zone(DataUpdateCoordinator):
         elif len(slots) < 8:
             block = "price horizon incomplete"
         elif (
-            self.armed
+            self.requested
             and self.cfg.get("kind") == "heat_pump"
             and (obs.watts is None or self.model.source != "meter")
         ):
             block = "heat pump meter not validated"
         elif pol.load_limit and obs.load is None:
             block = "power sensor unavailable"
-        elif self.armed and not pol.low <= obs.target <= pol.high:
+        elif self.requested and not pol.low <= obs.target <= pol.high:
             block = "target outside range"
         model = priced(self.model, cfg, self.calibration) if self.model else None
         if model and (
@@ -502,6 +619,12 @@ class Zone(DataUpdateCoordinator):
                 self.response_key = key
             if not block and not self.response:
                 block = "learning thermostat response"
+        if self.resuming and self.master.enabled:
+            if block:
+                block = "waiting to resume · " + block
+            else:
+                self.armed = True
+                self.resuming = False
         if self.armed and not block and not self.owned and abs(obs.target - pol.base) > 0.05:
             # Never adopt another controller's boost or setback as the baseline.
             block = "return to usual setpoint before arming"

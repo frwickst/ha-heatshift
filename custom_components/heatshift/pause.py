@@ -306,6 +306,8 @@ class Pause:
                 _LOGGER.exception("Pause watchdog failed")
                 await z.suspend("watchdog error")
                 active = False
+            if not z.armed:
+                await z.save_selection()
             if self.record and not z.armed:
                 z.async_set_updated_data(
                     {"status": z.notice, "pause_status": "restoration pending"}

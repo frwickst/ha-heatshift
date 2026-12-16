@@ -250,7 +250,8 @@ class Observer:
 
     @callback
     def changed(self, event):
-        self.z.async_update_listeners()
+        if not self.z.hass.is_stopping:
+            self.z.async_update_listeners()
 
     @callback
     def schedule(self, now):

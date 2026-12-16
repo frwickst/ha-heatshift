@@ -4,8 +4,9 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.helpers.event import async_track_utc_time_change
 
 from .const import DOMAIN, PLATFORMS
+from .control import journal
 from .house import house
-from .runtime import Zone, journal
+from .runtime import Zone, master
 
 
 async def async_setup(hass, config):
@@ -24,6 +25,7 @@ async def async_setup(hass, config):
 
 async def async_setup_entry(hass, entry):
     await house(hass).load()
+    await master(hass).load()
     zone = Zone(hass, entry)
     entry.runtime_data = zone
     await zone.start()
@@ -32,6 +34,7 @@ async def async_setup_entry(hass, entry):
         async_track_utc_time_change(hass, zone.tick, minute=list(range(0, 60, 5)), second=12)
     )
     entry.async_on_unload(async_track_utc_time_change(hass, zone.pause.watchdog, second=0))
+    entry.async_on_unload(async_track_utc_time_change(hass, zone.retry_start, second=32))
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, zone.close))
     return True
 
@@ -43,8 +46,12 @@ async def async_unload_entry(hass, entry):
 
 
 async def async_remove_entry(hass, entry):
+    gate = master(hass)
+    await gate.saved.select(entry.entry_id)
     await hass.async_add_executor_job(journal(hass, entry).remove)
     if not any(e.entry_id != entry.entry_id for e in hass.config_entries.async_entries(DOMAIN)):
+        await gate.set_enabled(False)
+        await gate.saved.remove()
         shared = house(hass)
         async with shared.lock:
             await shared.store.async_remove()

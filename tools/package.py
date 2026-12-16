@@ -25,6 +25,7 @@ RUNTIME = [
     "pause.py",
     "calibration.py",
     "energy.py",
+    "control.py",
     "observer.py",
     "relay.py",
     "panel.py",

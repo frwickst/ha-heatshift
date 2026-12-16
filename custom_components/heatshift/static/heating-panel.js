@@ -179,7 +179,7 @@ class HeatShiftPanel extends HTMLElement{
  }
  async toggleMaster(){
    const value=!this.r.enabled
-   if(value&&!window.confirm("Start HeatShift observation for all configured zones? Automatic control stays off."))return
+   if(value&&!window.confirm("Start HeatShift observation for all configured zones? Automatic control stays off until you arm a zone. HeatShift remembers these choices after restarts."))return
    const button=this.root.querySelector('[data-action="master"]')
    button.disabled=true
    try{
@@ -467,8 +467,9 @@ class HeatShiftPanel extends HTMLElement{
   let header=`<style>${css}</style><main><header><button class="hamb" aria-label="Menu" data-action="menu">☰</button><h1>HeatShift</h1>${this.r.defaults?tab(this.preferences?"back":"settings",!!this.preferences,this.preferences?"Overview":"Settings"):`<a href="${manage}">Settings</a>`}<a href="/heatshift-assets/guide.html">Guide</a></header>`
   if(this.preferences&&this.r.defaults)return this.settingsPage(header)
   const on=this.r.enabled===true
-  const arming=zones.filter(item=>item.armed).length
-  header+=`<section class="master"><div><strong>HeatShift · ${on?"On":"Off"}</strong><p>${on?(arming?arming+" zones under automatic control":"Observation only · Automatic control is off"):"Read-only preview · No background learning or thermostat commands."}</p></div><button role="switch" aria-label="Enable HeatShift" aria-checked="${on}" data-action="master"><span></span></button></section>`
+  const arming=zones.filter(item=>item.armed).length,pending=zones.filter(item=>item.resuming).length
+  const summary=[arming?arming+(arming===1?" zone":" zones")+" under automatic control":"",pending?pending+" waiting to resume":""].filter(Boolean).join(" · ")
+  header+=`<section class="master"><div><strong>HeatShift · ${on?"On":"Off"}</strong><p>${on?(summary||"Observation only · Automatic control is off"):"Read-only preview · No background learning or thermostat commands."}</p></div><button role="switch" aria-label="Enable HeatShift" aria-checked="${on}" data-action="master"><span></span></button></section>`
   if(!z&&zones.length){this.root.innerHTML=header+`<p>Restart Home Assistant to finish updating HeatShift, then refresh this page.</p></main>`;return}
   if(!z){this.root.innerHTML=header+`<h2>Connect a thermostat</h2><p class="notice">Add a zone to start learning from local history.</p><a href="${add}">Add zone</a></main>`;return}
   const d=this.r.preview||z.data,s=z.settings,c=z.cal
@@ -495,7 +496,7 @@ class HeatShiftPanel extends HTMLElement{
     <aside>${on?group:""}<div class="tag">Zones · ${zones.length}</div>${zones.map(v=>`<button class="zone" aria-pressed="${z.id===v.id}" data-action="id-${html(v.id)}"><div class="row"><span>${html(v.name)}</span><span>${num(v.data.probe??v.current,1,"°")}</span></div><small>${on?eur(v.data.cost_today)+" today · ":""}${v.data.status==="disabled"?"Read only":html(v.data.status)}</small></button>`).join("")}<a href="${add}">＋ Add zone</a></aside>
     <section>
     <div class="mobile pair"><select id="zone" aria-label="Zone">${zones.map(v=>`<option value="${html(v.id)}" ${v.id===z.id?"selected":""}>${html(v.name)}</option>`).join("")}</select><a href="${add}">＋ Add zone</a></div>
-    <div class="row" style="margin-top:10px"><div><h2>${html(z.name)}</h2><p><span class="mint">${html(d.status)}</span> · ${z.armed?"Control on":"Control off"}<br class="mobile"><span class="sep"> · </span>${z.kind==="floor"?"Floor":"Room"} ${num(d.probe,1,"°C")}${d.air!=null?` · Air ${num(d.air,1,"°C")}`:""}</p></div><button data-action="tune">Tune zone</button></div>
+    <div class="row" style="margin-top:10px"><div><h2>${html(z.name)}</h2><p><span class="mint">${html(d.status)}</span> · ${z.armed?"Control on":z.resuming?"Resume pending":"Control off"}<br class="mobile"><span class="sep"> · </span>${z.kind==="floor"?"Floor":"Room"} ${num(d.probe,1,"°C")}${d.air!=null?` · Air ${num(d.air,1,"°C")}`:""}</p></div><button data-action="tune">Tune zone</button></div>
     ${!on?`<p class="notice">${this.r.recorder_history?"Includes local Recorder history. ":""}Read-only setpoint simulation · Outdoor temperature held constant, with no timed pauses or thermostat commands.</p>`:""}
     <div id="notice" role="status" class="mint"></div>
     <nav><div class="tabs">${tab("past",!f,"History")}${tab("future",!!f,"Forecast")}</div>${f?`<p>${span}</p>`:`<div class="tabs">${[1,7,30].map(day=>tab("days-"+day,this.days===day,day===1?"24 h":day+" days")).join("")}</div>`}</nav>
@@ -560,7 +561,7 @@ class HeatShiftPanel extends HTMLElement{
     ${"minimum" in s?`<details><summary>Price and timing</summary>
     ${Object.entries({minimum:"Hold · 15 min intervals",fee:"Extra fee · c/kWh",night_start:"Night starts · hour",night_end:"Night ends · hour",night_drop:"Night reduction · °C",away_drop:"Away reduction · °C"}).map(([k,v])=>field(k,v,s[k])).join("")}
     <label class="choice"><span class="row">Skip boosts from 23:00<input type="checkbox" name="no_late_boost" ${s.no_late_boost?"checked":""}></span></label></details>`:""}<p id="err" role="alert">${z.armed?"Disarm before editing.":"Saving updates this zone. It does not enable heating."}</p>
-    <div class="row"><a href="${manage}">Thermostats ↗</a><button type="submit" class="primary" ${z.armed?"disabled":""}>Save changes</button></div></form></dialog></main>`
+    <div class="row"><a href="${manage}">Thermostats ↗</a><button type="submit" class="primary" ${z.armed||z.resuming?"disabled":""}>Save changes</button></div></form></dialog></main>`
   for(const bar of this.root.querySelectorAll(".hour")){
     bar.onfocus=bar.onpointerenter=bar.onclick=()=>this.root.querySelector(".inspect").textContent=bar.title
   }

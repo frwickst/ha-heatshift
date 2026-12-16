@@ -2,7 +2,7 @@
 
 import asyncio
 import tempfile
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 
 from homeassistant import bootstrap, core
@@ -11,13 +11,14 @@ from custom_components.heatshift.const import DOMAIN
 
 
 @asynccontextmanager
-async def lab(recorder=False):
-    with tempfile.TemporaryDirectory() as root:
+async def lab(recorder=False, config_dir=None):
+    with nullcontext(config_dir) if config_dir else tempfile.TemporaryDirectory() as root:
         path = Path(root)
-        (path / "custom_components").symlink_to(
-            Path(__file__).resolve().parents[1] / "custom_components"
-        )
-        hass = core.HomeAssistant(root)
+        if not (path / "custom_components").exists():
+            (path / "custom_components").symlink_to(
+                Path(__file__).resolve().parents[1] / "custom_components"
+            )
+        hass = core.HomeAssistant(str(root))
         from homeassistant import loader
 
         loader.async_setup(hass)

@@ -1,4 +1,4 @@
-"""Session-only opt in. Never restored to on automatically."""
+"""Explicit automatic-control selection, including pending startup validation."""
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.exceptions import HomeAssistantError
@@ -15,7 +15,7 @@ class Automatic(ZoneEntity, SwitchEntity):
 
     @property
     def is_on(self):
-        return self.coordinator.armed
+        return self.coordinator.requested
 
     async def async_turn_on(self, **kwargs):
         try:

@@ -53,7 +53,7 @@
       },
       "preferences": {
         "title": "Scheduling and controls",
-        "description": "Leave optional overrides blank to use weather temperature and automatic phase detection. HeatShift starts off. Enable control only after retiring competing schedules.",
+        "description": "Leave optional overrides blank to use weather temperature and automatic phase detection. New zones start disarmed. Automatic control resumes after restarts if previously enabled. Retire competing schedules first.",
         "data": {
           "capacity": "Calibrated usable storage (kWh/°C), 0 disables",
           "load_limit": "Household power limit (W), 0 disables",
@@ -131,7 +131,7 @@
       },
       "preferences": {
         "title": "Scheduling and controls",
-        "description": "Leave optional overrides blank to use weather temperature and automatic phase detection. HeatShift starts off. Enable control only after retiring competing schedules.",
+        "description": "Leave optional overrides blank to use weather temperature and automatic phase detection. New zones start disarmed. Automatic control resumes after restarts if previously enabled. Retire competing schedules first.",
         "data": {
           "capacity": "Calibrated usable storage (kWh/°C), 0 disables",
           "load_limit": "Household power limit (W), 0 disables",

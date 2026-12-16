@@ -14,9 +14,15 @@ A local Home Assistant custom integration for price-aware heating. Each thermost
 
 ### Master switch
 
-**HeatShift starts off.** Open **HeatShift** in the administrator sidebar to see the master switch and configured zones. While off, HeatShift stops background observation and control. Opening the panel still shows a read-only simulation without saving samples, training the running controller or sending new heating commands. The master is session-only. Restarting Home Assistant or unloading the last zone turns it off.
+**HeatShift starts off on first install.** Open **HeatShift** in the administrator sidebar to see the master switch and configured zones. While off, HeatShift stops background observation and control. Opening the panel still shows a read-only simulation without saving samples, training the running controller or sending new heating commands. Home Assistant restarts, updates and integration reloads preserve the master switch and each zone’s automatic control selection.
 
-Turning on the master starts observation. It never arms a thermostat. Each zone still requires an active profile, separate permission and explicit arming. Turning off the master disarms all zones. An owned pause or setpoint from earlier operation may still need to be restored, including after a restart. Manual target changes take priority.
+Turning on the master starts observation. It never arms a thermostat. Each zone still requires an active profile, separate permission and explicit arming. Turning off the master clears all automatic control selections, including zones still waiting to resume. An owned pause or setpoint from earlier operation may still need to be restored, including after a restart. Manual target changes take priority.
+
+### Restarts and updates
+
+HeatShift waits for Home Assistant to start and for live thermostat and sensor readings. It resolves any outstanding setpoint or timed pause before computing a fresh plan from the current prices and limits. It never replays an old plan. A zone that was learning or disarmed stays disarmed. A previously selected zone with missing inputs shows **waiting to resume** and retries every minute. Turn off its Automatic control switch to cancel. A changed target or HVAC mode takes precedence.
+
+On the first upgrade from an older version without saved switches, HeatShift checks for a matching zone journal sampled within 30 minutes and its last status in Recorder. Automatic control also requires the recorded switch to be on, the last status to confirm active control, an active profile and permission. If the previous selection cannot be verified, check the panel and enable the desired switches once. Future restarts use HeatShift’s own saved choices.
 
 The guide and optional dashboard card are served locally under `/heatshift-assets/`. For a dry run, keep automatic control off and compare forecasts with actual temperatures before changing an existing schedule.
 
@@ -134,7 +140,7 @@ While paused, Home Assistant checks the device each minute and attempts early re
 
 Review the sensor roles, comfort limits, device limits, normal target, historical errors and recommendations in different weather. Keep equipment protections enabled. One controller should own each target. Exclude that zone from other setpoint automations before testing live control. Do not arm a zone if you cannot verify its sensor placement or normal temperature.
 
-Set the thermostat to heat at its usual target. Enable **Allow manual arming** in the entry settings, choose an active profile and then turn on **Automatic control** on the zone device. By default the integration changes only the temperature setpoint. Timed Off requires its own separate opt-in. A change to the target outside the integration disarms it on the next sample. Switching off, selecting a passive mode, unloading or stopping restores the prior target if it is still owned. Pending restoration is journaled and retried after temporary unavailability. Loss of communication or power can leave an applied target in place. Check it directly after an outage, particularly before removing an entry. Re-arming is manual after a restart.
+Set the thermostat to heat at its usual target. Enable **Allow manual arming** in the entry settings, choose an active profile and then turn on **Automatic control** on the zone device. By default the integration changes only the temperature setpoint. Timed Off requires its own separate opt-in. A change to the target outside the integration disarms it on the next sample. Switching off, selecting a passive mode, unloading or stopping restores the prior target if it is still owned. Pending restoration is journaled and retried after temporary unavailability. Loss of communication or power can leave an applied target in place. Check it directly after an outage, particularly before removing an entry. Previously armed zones resume after startup checks. A manual override or an automatic disarm stays in effect across restarts.
 
 The household limit is a planning aid. It reserves rated watts for competing increases in the same interval and can defer increases or request a setback. Comfort recovery takes priority. It cannot guarantee an electrical limit, observe every appliance transient or coordinate an EV charger directly.
 

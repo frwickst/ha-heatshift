@@ -204,10 +204,9 @@ async def test_core():
         await service("switch", "turn_on", entity_id=switch)
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
-        assert writes[-1][1] == 23.5 and not entry.runtime_data.armed
-        assert entry.runtime_data.data["status"] == "disabled"
-        await entry.runtime_data.master.set_enabled(True)
-        assert not entry.runtime_data.armed
+        assert [v for _, v in writes[-2:]] == [23.5, 22.5]
+        assert entry.runtime_data.data["status"] == "controlling"
+        assert entry.runtime_data.master.enabled and entry.runtime_data.armed
         assert entry.runtime_data.model
         path = zone.db.path
         assert await hass.config_entries.async_remove(entry.entry_id)

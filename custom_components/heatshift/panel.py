@@ -76,6 +76,7 @@ def detail(z):
         kind=z.cfg["kind"],
         mode=z.mode,
         armed=z.armed,
+        resuming=z.resuming,
         current=number(z.climate.attributes.get("current_temperature"), -5, 60)
         if z.climate
         else None,
@@ -169,7 +170,7 @@ async def tune(hass, connection, msg):
     if not z:
         return fail("Zone unavailable. Refresh this page.")
     async with z.lock:
-        if house(hass).updating or z.armed or z.owned or z.pause.record or z.closed:
+        if house(hass).updating or z.requested or z.owned or z.pause.record or z.closed:
             return fail("Disarm the zone and wait for restoration before editing.")
         values = msg["settings"]
         current = detail(z)["settings"]
@@ -268,6 +269,6 @@ async def setup_panel(hass):
         "heatshift-panel",
         sidebar_title="HeatShift",
         sidebar_icon="mdi:heating-coil",
-        module_url="/heatshift-assets/heating-panel.js?v=1.9.1",
+        module_url="/heatshift-assets/heating-panel.js?v=1.10.0",
         require_admin=True,
     )
