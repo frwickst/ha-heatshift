@@ -13,6 +13,7 @@ RUNTIME = [
     "config_flow.py",
     "entity.py",
     "button.py",
+    "house.py",
     "inputs.py",
     "planner.py",
     "tariff.py",

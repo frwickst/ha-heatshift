@@ -3,7 +3,8 @@
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.helpers.event import async_track_utc_time_change
 
-from .const import PLATFORMS
+from .const import DOMAIN, PLATFORMS
+from .house import house
 from .runtime import Zone, journal
 
 
@@ -22,6 +23,7 @@ async def async_setup(hass, config):
 
 
 async def async_setup_entry(hass, entry):
+    await house(hass).load()
     zone = Zone(hass, entry)
     entry.runtime_data = zone
     await zone.start()
@@ -42,3 +44,8 @@ async def async_unload_entry(hass, entry):
 
 async def async_remove_entry(hass, entry):
     await hass.async_add_executor_job(journal(hass, entry).remove)
+    if not any(e.entry_id != entry.entry_id for e in hass.config_entries.async_entries(DOMAIN)):
+        shared = house(hass)
+        async with shared.lock:
+            await shared.store.async_remove()
+            shared.values = None

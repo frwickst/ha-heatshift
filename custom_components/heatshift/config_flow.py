@@ -8,6 +8,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import DEFAULTS, DOMAIN
+from .house import common, house
 from .inputs import policy, supports
 from .thermal import number
 
@@ -29,23 +30,13 @@ class Wizard:
     async def sources(self, user_input, editing):
         errors = {}
         defaults = self.original if editing else {}
+        entries = self.hass.config_entries.async_entries(DOMAIN)
+        self.inherited = {}
         if not editing:
-            entries = self.hass.config_entries.async_entries(DOMAIN)
-            if entries:
-                prior = entries[-1].options or entries[-1].data
-                defaults = {
-                    k: prior[k]
-                    for k in ("outside", "price", "weather", "home", "load")
-                    if k in prior
-                }
-            for k, domain, token in (("price", "sensor", "nordpool"), ("weather", "weather", "")):
-                found = [
-                    st.entity_id
-                    for st in self.hass.states.async_all(domain)
-                    if token in st.entity_id and (k != "price" or st.attributes.get("raw_today"))
-                ]
-                if len(found) == 1:
-                    defaults.setdefault(k, found[0])
+            for key in ("outside", "home", "fee", "phases"):
+                value = common(entries, key)
+                if value is not None:
+                    self.inherited[key] = value
         fixed = {"thermostat": defaults["thermostat"], "name": defaults["name"]} if editing else {}
         if user_input is not None:
             data = {**fixed, **user_input}
@@ -60,12 +51,10 @@ class Wizard:
                 errors["air"] = "air_role"
             elif not data["name"].strip():
                 errors["name"] = "required"
-            elif (
-                data.get("air") == data["outside"]
-                or data.get("meter")
-                and data.get("meter") == data.get("load")
-            ):
-                errors["base"] = "duplicate_sensor"
+            elif data.get("air") and data["air"] == (
+                self.original if editing else self.inherited
+            ).get("outside"):
+                errors["air"] = "duplicate_sensor"
             else:
                 if not editing:
                     await self.async_set_unique_id(data["thermostat"])
@@ -86,14 +75,7 @@ class Wizard:
                         options=["floor", "room", "heat_pump"], mode="dropdown"
                     )
                 ),
-                vol.Required("outside"): entity("sensor", "temperature"),
-                vol.Required("price"): entity("sensor"),
-                vol.Optional("weather"): entity("weather"),
                 vol.Optional("air"): entity("sensor", "temperature"),
-                vol.Optional("home"): entity(
-                    ["zone", "binary_sensor", "person", "input_boolean", "device_tracker"]
-                ),
-                vol.Optional("load"): entity("sensor", "power"),
             }
         )
         return self.async_show_form(
@@ -117,7 +99,7 @@ class Wizard:
             else:
                 self.comfort = user_input
                 return await self.async_step_energy()
-        cfg = {**DEFAULTS, **self.original}
+        cfg = {**DEFAULTS, **self.inherited, **self.original}
         current = number(cl.attributes.get("temperature"), 5, 45) or 21
         fields = {
             vol.Required(k, default=cfg.get(k, v)): numeric(4, 45, 0.1)
@@ -139,19 +121,16 @@ class Wizard:
 
     async def async_step_energy(self, user_input=None):
         data = self.data_in
-        cfg = {**DEFAULTS, **self.original}
+        cfg = {**DEFAULTS, **self.inherited, **self.original}
         errors = {}
         if user_input is not None:
             values = dict(user_input)
             more = values.pop("advanced", False)
-            if values.get("meter") and (
-                values.get("meter") == data.get("load") or values.get("phases")
+            shared = house(self.hass).values or {}
+            if values.get("meter") and values["meter"] == shared.get(
+                "load", self.original.get("load")
             ):
                 errors["base"] = "duplicate_sensor"
-            elif values.get("phases") and (
-                not values.get("demand") or data["kind"] == "heat_pump" or len(values["phases"]) > 3
-            ):
-                errors["base"] = "phases"
             elif values.get("demand_scale") and not values.get("rated_w"):
                 errors["base"] = "rating"
             else:
@@ -163,31 +142,11 @@ class Wizard:
         related = "sensor." + data["thermostat"].split(".")[1] + "_pi_heating_demand"
         if not self.original and self.hass.states.get(related):
             auto["demand"] = related
-        if not self.original and data["kind"] != "heat_pump":
-            entries = self.hass.config_entries.async_entries(DOMAIN)
-            prior = (entries[-1].options or entries[-1].data) if entries else {}
-            if prior.get("price") == data["price"]:
-                cfg["fee"] = prior.get("fee", 0)
-            if auto.get("demand"):
-                candidates = prior.get("phases") or [
-                    st.entity_id
-                    for st in self.hass.states.async_all("sensor")
-                    if st.entity_id.endswith(
-                        ("_active_power_phase_1", "_active_power_phase_2", "_active_power_phase_3")
-                    )
-                    and st.attributes.get("unit_of_measurement") in ("W", "kW")
-                ]
-                if 1 <= len(candidates) <= 3:
-                    auto["phases"] = list(candidates)
         fields = {
             vol.Optional("demand"): entity("sensor"),
-            vol.Optional("phases"): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="sensor", device_class="power", multiple=True)
-            ),
             vol.Optional("meter"): entity("sensor", "power"),
             vol.Required("rated_w", default=cfg["rated_w"]): numeric(0, 50000, 1),
             vol.Required("demand_scale", default=cfg["demand_scale"]): numeric(0, 4, 0.001),
-            vol.Required("fee", default=cfg["fee"]): numeric(-100, 100, 0.01),
         }
         if not self.original:
             fields[vol.Required("advanced", default=False)] = bool
@@ -210,19 +169,48 @@ class Wizard:
             **self.energy,
             **preferences,
         }
+        if not preferences and not self.original:
+            config.update(self.inherited)
+        for key in ("load", "weather", "price"):
+            # Only legacy zones with conflicting sources retain individual bindings.
+            if key in self.original and key not in (house(self.hass).values or {}):
+                config[key] = self.original[key]
+        if config.get("meter") or not config.get("demand") or config["kind"] == "heat_pump":
+            config.pop("phases", None)
         return self.async_create_entry(title=config["name"], data=config)
 
     async def async_step_preferences(self, user_input=None):
-        cfg = {**DEFAULTS, **self.original}
+        cfg = {**DEFAULTS, **self.inherited, **self.original}
         errors = {}
         if user_input is not None:
+            shared = house(self.hass).values or {}
+            phases = user_input.get("phases", [])
+            outside = user_input.get("outside")
             if user_input.get("load_limit") and (
-                not self.data_in.get("load") or not self.energy["rated_w"]
+                not shared.get("load", self.original.get("load")) or not self.energy["rated_w"]
             ):
                 errors["base"] = "power"
+            elif outside and self.data_in.get("air") == outside:
+                errors["outside"] = "duplicate_sensor"
+            elif len(phases) > 3 or len(set(phases)) != len(phases):
+                errors["phases"] = "phases"
             else:
                 return self.finish(user_input)
-        fields = {}
+        fields = {
+            vol.Optional("outside"): entity("sensor", "temperature"),
+            vol.Optional("home"): entity(
+                ["zone", "binary_sensor", "person", "input_boolean", "device_tracker"]
+            ),
+            vol.Required("fee", default=cfg["fee"]): numeric(-100, 100, 0.01),
+        }
+        if (
+            self.energy.get("demand")
+            and not self.energy.get("meter")
+            and self.data_in["kind"] != "heat_pump"
+        ):
+            fields[vol.Optional("phases")] = selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="sensor", device_class="power", multiple=True)
+            )
         for key, lo, hi, step in [
             ("capacity", 0, 100, 0.01),
             ("load_limit", 0, 100000, 1),
@@ -238,7 +226,9 @@ class Wizard:
         for key in ("no_late_boost", "bootstrap", "allow_control", "allow_pause"):
             fields[vol.Required(key, default=cfg[key])] = bool
         return self.async_show_form(
-            step_id="preferences", data_schema=vol.Schema(fields), errors=errors
+            step_id="preferences",
+            data_schema=self.add_suggested_values_to_schema(vol.Schema(fields), cfg),
+            errors=errors,
         )
 
 

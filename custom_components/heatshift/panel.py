@@ -9,6 +9,7 @@ from homeassistant.util import dt as dt_util
 from .comparison import recorded, totals
 from .const import DOMAIN
 from .energy import interval, rating, summary
+from .house import KEYS, house, settings
 from .inputs import policy, supports
 from .planner import Policy
 from .runtime import master
@@ -99,6 +100,9 @@ async def overview(hass, connection, msg):
         now=now,
         timezone=hass.config.time_zone,
     )
+    shared = house(hass)
+    if shared.values is not None:
+        result["sources"] = shared.values
     if active and result["enabled"]:
         z = next((x for x in active if x.entry.entry_id == msg.get("zone")), active[0])
         days = msg["days"]
@@ -190,7 +194,9 @@ async def tune(hass, connection, msg):
             return fail(
                 "Keep at least one thermostat step on either side of the usual target and check the air limits."
             )
-        hass.config_entries.async_update_entry(z.entry, options=cfg)
+        hass.config_entries.async_update_entry(
+            z.entry, options=house(hass).local({**settings(z.entry), **values})
+        )
         z.cfg = cfg
         if "savings" in msg and msg["savings"] != (z.mode == "savings"):
             z.mode = "savings" if msg["savings"] else "advisory"
@@ -207,8 +213,31 @@ async def set_master(hass, connection, msg):
     connection.send_result(msg["id"], master(hass).enabled)
 
 
+@ws.websocket_command(
+    {
+        "type": DOMAIN + "/source",
+        vol.Required("key"): vol.In(KEYS),
+        vol.Required("entity_id"): vol.Any(None, str),
+        vol.Required("previous"): vol.Any(None, str),
+    }
+)
+@ws.require_admin
+@ws.async_response
+async def set_source(hass, connection, msg):
+    shared = house(hass)
+    if shared.values is None:
+        connection.send_error(msg["id"], "no_zone", "Add a zone first.")
+        return
+    try:
+        await shared.change(msg["key"], msg["entity_id"], msg["previous"])
+    except ValueError as exc:
+        connection.send_error(msg["id"], "invalid_source", str(exc))
+        return
+    connection.send_result(msg["id"], True)
+
+
 async def setup_panel(hass):
-    for handler in (overview, tune, set_master):
+    for handler in (overview, tune, set_master, set_source):
         ws.async_register_command(hass, handler)
     await panel_custom.async_register_panel(
         hass,
@@ -216,6 +245,6 @@ async def setup_panel(hass):
         "heatshift-panel",
         sidebar_title="HeatShift",
         sidebar_icon="mdi:heating-coil",
-        module_url="/heatshift-assets/heating-panel.js?v=1.6.0",
+        module_url="/heatshift-assets/heating-panel.js?v=1.7.0",
         require_admin=True,
     )

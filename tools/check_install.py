@@ -66,8 +66,6 @@ async def run(package):
                     "name": "Mock",
                     "thermostat": "climate.mock",
                     "kind": "floor",
-                    "outside": "sensor.out",
-                    "price": "sensor.spot",
                 },
             )
             result = await f.async_configure(

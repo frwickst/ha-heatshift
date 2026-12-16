@@ -39,9 +39,20 @@ def run(folder):
         page.add_script_tag(content=script)
         page.evaluate(
             """r=>{
-          document.querySelector("heatshift-panel").hass={callWS:async msg=>{
+          r.sources={load:null,weather:"weather.home",price:"sensor.price"}
+          const states={}
+          for(const [entity_id,attributes] of [
+            ["sensor.power",{unit_of_measurement:"W",friendly_name:"House meter"}],
+            ["sensor.price",{raw_today:[{}]}],["weather.home",{temperature_unit:"°C"}]
+          ])states[entity_id]={entity_id,attributes}
+          document.querySelector("heatshift-panel").hass={states,callWS:async msg=>{
+            if(msg.type==="heatshift/source"){
+              window.edit=msg
+              r.sources[msg.key]=msg.entity_id
+              return true
+            }
             if(msg.type==="heatshift/master"){window.gate=msg.enabled;return msg.enabled}
-            if(!window.gate)return {enabled:false,zones:r.zones}
+            if(!window.gate)return {enabled:false,zones:r.zones,sources:r.sources}
             let selected=msg.zone||r.selected
             if(msg.settings){r.zones.find(z=>z.id===selected).settings=msg.settings;return true}
             return {...r,enabled:true,selected,history:r.histories[selected][msg.days]}
@@ -53,6 +64,22 @@ def run(folder):
         toggle = page.get_by_role("switch", name="Enable HeatShift")
         assert toggle.get_attribute("aria-checked") == "false"
         assert not page.locator("[data-action='tune']").count()
+        assert page.locator(".sources button").count() == 3
+        page.locator("[data-action=source-load]").click()
+        page.get_by_role("searchbox").fill("meter")
+        page.get_by_text("House meter", exact=False).click()
+        page.locator("#picker .primary").click()
+        page.locator(".sources").get_by_text("House meter").wait_for()
+        assert page.evaluate("window.edit") == dict(
+            type="heatshift/source", key="load", previous=None, entity_id="sensor.power"
+        )
+        assert toggle.get_attribute("aria-checked") == "false"
+        for key in ["price", "weather"]:
+            page.locator(f"[data-action=source-{key}]").click()
+            assert page.locator("#picker .matches button[aria-pressed=true]").count() == 1
+            assert page.locator("#picker").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+            page.get_by_text("Cancel", exact=True).click()
+        assert page.locator(".sources").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
         assert page.evaluate("document.body.scrollWidth <= innerWidth")
         page.once("dialog", lambda dialog: dialog.dismiss())
         toggle.click()

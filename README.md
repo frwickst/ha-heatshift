@@ -8,8 +8,9 @@ A local Home Assistant custom integration for price-aware heating. Each thermost
 
 1. Use Home Assistant Core 2026.12 or later. Open **Marketplace** or **HACS** and add `https://github.com/frwickst/ha-heatshift` as a custom repository of type **Integration**.
 2. Download HeatShift and restart Home Assistant when prompted. For manual installation, copy only `custom_components/heatshift` into your configuration directory under `custom_components/` and restart.
-3. Go to **Settings → Devices & services → Add integration → HeatShift**. Add one zone per thermostat. Choose the correct feedback type, outdoor thermometer and Nord Pool price sensor. Enter the normal target without any temporary boost or setback.
-4. Keep **Allow manual arming** and **Permit timed HVAC Off in Savings** off. You can finish setting up every zone with HeatShift off.
+3. Go to **Settings → Devices & services → Add integration → HeatShift**. Add a first zone and choose the correct thermostat feedback type. Enter the normal target without any temporary boost or setback.
+4. Open **HeatShift** in the sidebar. Under **Shared by all zones**, review **Main power**, **Weather** and **Electricity price**. Each opens its own searchable picker. You can save one without changing the others, even with HeatShift off.
+5. Add the remaining thermostats. They automatically use the shared sources. Keep **Allow manual arming** and **Permit timed HVAC Off in Savings** off. You can finish setting up every zone with HeatShift off.
 
 ### Master switch
 
@@ -21,7 +22,9 @@ The guide and optional dashboard card are served locally under `/heatshift-asset
 
 ## HeatShift sidebar
 
-The admin sidebar appears when the integration loads. Add a zone, review suggested sources and specify the usual target and limits. Advanced scheduling is optional. Shared sensors are suggested on later zones. Use **Tune zone** to adjust targets, independent air limits or price spread while disarmed. Use **Settings** to change sensors, costs or scheduling.
+The admin sidebar appears when the integration loads. The three shared settings apply to existing and future zones. On upgrade, values that agree are adopted automatically. If sources differ, **Varies by zone** keeps the old assignments until you choose a replacement. Disarm all zones and wait for any restoration to finish before changing shared sources.
+
+Zone setup suggests the thermostat’s demand sensor when its name matches. Advanced settings let you override the outdoor thermometer and phase meters. Existing overrides are preserved. Use **Tune zone** to adjust targets, independent air limits or price spread while disarmed. Use **Settings** to change sensors, costs or scheduling.
 
 - **History** covers rolling 24-hour, 7-day and 30-day windows. Charts group readings into 15-minute, 3-hour or 12-hour intervals. Hover, touch or focus a graph and press left or right to inspect an interval. Priced coverage is the percentage of expected five-minute samples with both energy and tariff data. Partial totals omit gaps. Outside-range minutes include either a probe or an air limit breach, counted once per interval. Journal history uses the selected limits and current power calibration. Recorded quotes retain their own fees.
 - **Forecast** covers contiguous prices up to 24 hours, from the start of the current quarter. Compare the plan with usual targets including away and night settings. These estimates do not reproduce another automation. The panel explicitly shows extra cost when maintaining comfort costs more.
@@ -87,14 +90,14 @@ While paused, Home Assistant checks the device each minute and attempts early re
 | Floor | The controlled temperature and all three setpoint limits apply to the floor. Use an optional independent air sensor for separate air boundaries. |
 | Room | Use when the thermostat targets air temperature, including an ambient-mode floor thermostat or radiator. |
 | Heat pump | A room thermostat already in heating mode. Automatic control needs validated dedicated meter input and rated electric watts. Only temperature is adjusted. There is no compressor, fan, cooling or mode control. |
-| Outdoor | Required Celsius sensor. Optional hourly HA weather supplies forecast temperature and UV as a solar proxy. When absent, the model persists measured outdoor temperature. |
+| Outdoor | The shared weather entity supplies outdoor temperature in °C and optional hourly forecasts. A dedicated outdoor sensor takes precedence for measurements. Without a forecast, the model uses the measured temperature. |
 | Prices | Sensor with timestamped `raw_today` and optional `raw_tomorrow` lists. Each item must have timezone-aware start, end and numeric value. Supported durations are 15, 30 and 60 minutes. Supported units include c/kWh, EUR/kWh and EUR/MWh. The built-in Nord Pool current-only entity needs a compatible forecast sensor. |
 | Fees | Add the per-kWh portion of fees missing from the source in cents. Include taxes only once. |
 | Demand | Optional measured controller request in percent. It has no direct conversion to metered energy. |
 | Meter | Optional dedicated electrical power in W or kW. Enter the circuit rating in W. Do not select a fixed nominal 0/1 W placeholder or the whole-house meter. |
 | Capacity | Optional independently calibrated usable kWh per probe degree. The heat estimate multiplies this by positive probe excess above the lower bound. Zero hides the estimate. |
 | Occupancy | Optional home zone, presence sensor, person, device tracker or boolean. A nonempty zone, home or on means occupied. Off, not_home or zero means away. Unrecognized or missing readings leave the usual profile in effect. |
-| Household load | Optional W or kW sensor. A positive household limit also requires rated circuit watts. Use the same meter and limit for coordinated zones. |
+| Household load | Select a W or kW meter once under Main power. With demand but no dedicated meter, resistive zones use matching phase sensors when available and otherwise the main meter. A positive household limit also requires rated circuit watts. Use the same meter and limit for coordinated zones. |
 | Night | Local start and end hours can wrap midnight. A zero reduction disables the night schedule. Away reduction takes precedence. |
 
 ## Operating the integration

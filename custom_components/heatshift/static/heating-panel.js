@@ -54,6 +54,18 @@ dialog::backdrop{background:#000a}label{display:flex;align-items:center;justify-
 input{width:100px;background:#111316;cursor:text}dialog p{margin:14px 0}
 #err{color:#ffb194}.notice{padding:10px 0}
 .mobile{display:none}[data-action=tune]{white-space:nowrap}.hamb{border:0;padding:5px;font-size:22px}
+.sources{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:6px 0 22px}
+.sources button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 8px;align-items:center;text-align:left;background:var(--panel)}
+.sources button:hover,.matches button:hover{background:#24272b}
+.sources button:after{content:"›";grid-area:1/2/3/3;color:var(--sub);font-size:20px}
+.sources button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#picker input,#picker .matches button{width:100%}
+.matches{overflow:auto;max-height:min(32dvh,290px);margin:10px 0}
+.matches button{display:block;text-align:left;overflow-wrap:anywhere;border-color:transparent}
+.matches button[aria-pressed=true]{background:#24272b;border-color:var(--ink)}
+.matches small{display:block}
+#picker [role=alert]{color:#ffb194;overflow-wrap:anywhere}
+@media(max-width:650px){.sources{grid-template-columns:1fr;gap:5px}.sources button{grid-template-columns:112px minmax(0,1fr) auto;min-height:44px}.sources button:after{grid-area:1/3}.sources button span:nth-child(2){text-align:right}}
 @media(max-width:950px){.sep{display:none}.shell{grid-template-columns:minmax(0,1fr);gap:14px}.mobile{display:flex}.mobile select{flex:1;min-width:0;background:#191b1f}aside{display:none}header{margin-bottom:14px}}
 @media(max-width:600px){main{padding-top:10px}.box{padding:13px}.metrics,.explain{gap:7px}.explain{grid-template-columns:1fr}h1{font-size:19px}h2{font-size:24px}.row,header{gap:8px}.metrics{grid-template-columns:1fr 1fr}.metric:first-child{grid-column:span 2;display:grid;grid-template-columns:1fr auto;align-items:center}.metric:first-child strong{grid-row:span 2;margin:0;font-size:32px}.tag{font-size:10px}.tabs{width:100%}nav{gap:10px;margin-top:15px}.detail{display:grid;grid-template-columns:1fr 1fr;gap:6px}.detail .date{grid-column:span 2}button,a,select{padding:9px 10px}.tools{gap:6px}.tools h3{font-size:15px}p,small{font-size:12px}.tabs button{padding:7px 9px}.metric strong{font-size:23px}.metric{padding:11px}header a{font-size:13px}}
 @media(max-width:365px){.tools select{width:100%}.tag{letter-spacing:1px}.metric:first-child strong{font-size:26px}.row{flex-wrap:wrap}}`
@@ -68,6 +80,11 @@ const add="/config/integrations/dashboard/add?domain=heatshift"
 const manage="/config/integrations/integration/heatshift"
 const tile=(label,value,info,color="")=>`<div class="metric box"><div class="tag">${label}</div><strong class="${color}">${value}</strong><small>${info}</small></div>`
 const tab=(k,active,text)=>`<button data-action="${k}" aria-pressed="${active}">${text}</button>`
+const shared={
+ load:["Main power","Select the whole-home meter in W or kW. Individual circuit meters stay with their zones."],
+ weather:["Weather","Select a weather provider in °C. Zones with their own outdoor thermometer keep using it for measurements."],
+ price:["Electricity price","Select a price sensor with timestamped prices for today or tomorrow, such as Nord Pool."]
+}
 class HeatShiftPanel extends HTMLElement{
  constructor(){
   super()
@@ -122,6 +139,7 @@ class HeatShiftPanel extends HTMLElement{
  clickAction(a){
    if(a==="master")return this.toggleMaster()
    if(!a)return
+   if(a.startsWith("source-"))return this.pickSource(a.slice(7))
    if(a==="menu")this.dispatchEvent(new CustomEvent("hass-toggle-menu",{bubbles:true,composed:true}))
    if(a==="retry")this.load()
    if(a.startsWith("id-"))this.load(a.slice(3))
@@ -129,6 +147,66 @@ class HeatShiftPanel extends HTMLElement{
    if(a==="close")this.root.querySelector("dialog").close()
    if(a==="future"||a==="past"){this.future=a==="future";if(this.metric==="plan_cost")this.metric="cost";this.render()}
    if(a.startsWith("days-")){this.days=Number(a.slice(5));this.load(this.zone.id)}
+ }
+ sourceSettings(){
+   const sources=this.r.sources
+   return `<div class="tag">Shared by all zones</div><div class="sources">${Object.entries(shared).map(([key,[name]])=>{
+     const id=sources[key],label=id?(this.h.states?.[id]?.attributes.friendly_name||id):(key in sources?"Choose source":"Varies by zone")
+     return `<button data-action="source-${key}"><span class="tag">${name}</span><span class="${id?"":"orange"}">${html(label)}</span></button>`
+   }).join("")}</div>`
+ }
+ pickSource(key){
+   this.seq++
+   const [name,hint]=shared[key],previous=this.r.sources[key]??null
+   const picker=document.createElement("dialog")
+   picker.id="picker"
+   picker.setAttribute("aria-labelledby","source-name")
+   picker.innerHTML=`<h2 id="source-name">${name}</h2><p>${hint} Changes apply to all zones.</p>
+     <input type="search" aria-label="Search entities" placeholder="Search by name or entity ID">
+     <div class="matches"></div><p role="alert"></p>
+     <div class="row"><button>Cancel</button><button class="primary" disabled>Save</button></div>`
+   const search=picker.querySelector("input"),list=picker.querySelector(".matches"),save=picker.querySelector(".primary")
+   const candidates=Object.values(this.h.states||{}).filter(({entity_id:id,attributes:a})=>{
+     if(id===previous)return true
+     if(key==="weather")return id.startsWith("weather.")&&["°C","C"].includes(a.temperature_unit)
+     return id.startsWith("sensor.")&&(key==="load"?["W","kW"].includes(a.unit_of_measurement):a.raw_today?.length||a.raw_tomorrow?.length)
+   }).map(({entity_id:id,attributes:a})=>[id,a.friendly_name||id])
+   if(previous&&!this.h.states?.[previous])candidates.push([previous,"Unavailable"])
+   candidates.sort(([a,x],[b,y])=>Number(b===previous)-Number(a===previous)||x.localeCompare(y))
+   if(previous)candidates.push([null,"Remove shared source"])
+   let chosen=previous
+   const show=()=>{
+     const q=search.value.trim().toLowerCase()
+     const matches=candidates.filter(([id,label])=>(label+" "+(id||"")).toLowerCase().includes(q))
+     list.innerHTML=matches.map(([id,label])=>`<button data-id="${html(id)}" aria-pressed="${id===chosen}">${html(label)}${id&&id!==label?`<small>${html(id)}</small>`:""}</button>`).join("")||"<p>No matching entities</p>"
+   }
+   search.oninput=show
+   list.onclick=e=>{
+     const b=e.target.closest("button")
+     if(!b)return
+     chosen=b.dataset.id||null
+     save.disabled=chosen===previous
+     list.querySelector('[aria-pressed=true]')?.setAttribute("aria-pressed","false")
+     b.setAttribute("aria-pressed","true")
+   }
+   picker.querySelector(".row button").onclick=()=>picker.close()
+   picker.onclose=()=>picker.remove()
+   save.onclick=async()=>{
+     picker.inert=true
+     picker.oncancel=e=>e.preventDefault()
+     try{
+       await this.h.callWS({type:"heatshift/source",key,entity_id:chosen,previous})
+       picker.close()
+       await this.load(this.zone?.id)
+     }catch(err){
+       picker.inert=false
+       picker.oncancel=null
+       picker.querySelector("[role=alert]").textContent=err.message||"Unable to save. Refresh and try again."
+     }
+   }
+   this.root.append(picker)
+   show()
+   picker.showModal()
  }
  async save(e){
   e.preventDefault()
@@ -154,6 +232,7 @@ class HeatShiftPanel extends HTMLElement{
   const on=this.r.enabled===true
   const arming=zones.filter(item=>item.armed).length
   header+=`<section class="master"><div><strong>HeatShift · ${on?"On":"Off"}</strong><p>${on?(arming?arming+" zones under automatic control":"Observation only · Automatic control is off"):"All zones paused. No learning or scheduled heating changes."}</p></div><button role="switch" aria-label="Enable HeatShift" aria-checked="${on}" data-action="master"><span></span></button></section>`
+  if(this.r.sources)header+=this.sourceSettings()
   if(!on){
     this.rows=[]
     this.root.innerHTML=header+`<section class="standby"><h2>Configured zones</h2><p>Turning on HeatShift starts observation. Thermostat control requires separate permission and arming for each zone.</p>${zones.map(item=>`<div class="row"><span>${html(item.name)}</span><small>${item.data.status==="disabled · restoration pending"?"Restoration pending":"Off"}</small></div>`).join("")}<a href="${add}">Add zone</a></section></main>`

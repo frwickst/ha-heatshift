@@ -37,15 +37,19 @@ async def configure(
         "name": f"Lab {i}",
         "thermostat": f"climate.lab_{i}",
         "kind": "floor" if i != 4 else "room",
-        "outside": "sensor.outside",
-        "price": "sensor.prices",
     }
     if air:
         entrydata["air"] = f"sensor.room_{i}"
     if extra:
-        entrydata.update(extra)
+        # Seed the already configured house, independent of the thermostat wizard.
+        from custom_components.heatshift.house import house
+
+        await house(hass).load()
+        for key, value in extra.items():
+            await house(hass).change(key, value, house(hass).values.get(key))
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
     assert result["step_id"] == "user", result
+    assert {"load", "price", "weather"}.isdisjoint(result["data_schema"].schema)
     form = await hass.config_entries.flow.async_configure(result["flow_id"], entrydata)
     assert form["step_id"] == "bounds", form
     bounds = {
@@ -62,7 +66,8 @@ async def configure(
     )
     assert done["step_id"] == "preferences"
     done = await hass.config_entries.flow.async_configure(
-        done["flow_id"], {"allow_control": control, "bootstrap": bootstrap}
+        done["flow_id"],
+        {"allow_control": control, "bootstrap": bootstrap, "outside": "sensor.outside"},
     )
     assert done["type"] == "create_entry", done
     entry = done["result"]
@@ -256,7 +261,7 @@ async def test_history_and_options():
         form = await options.async_init(entry.entry_id)
         next_form = await options.async_configure(
             form["flow_id"],
-            {"kind": "floor", "price": "sensor.prices", "outside": "sensor.outside"},
+            {"kind": "floor"},
         )
         assert next_form["step_id"] == "bounds"
         result = await options.async_configure(
@@ -486,8 +491,6 @@ async def test_reject_duplicate_and_handle_missing_telemetry():
                 "name": "Duplicate",
                 "thermostat": "climate.lab_0",
                 "kind": "floor",
-                "price": "sensor.prices",
-                "outside": "sensor.outside",
             },
         )
         assert result["type"] == "abort" and result["reason"] == "already_configured"

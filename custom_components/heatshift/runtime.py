@@ -16,6 +16,7 @@ from .coast import assess
 from .const import DEFAULTS, DOMAIN, SOURCES
 from .cooling import Cooling, learn_cooling, prior_duty
 from .energy import daily, priced, projection, rating, sample_watts
+from .house import house
 from .inputs import backfill, policy, quote_map, read, supports, weather_points
 from .pause import Pause, capable
 from .planner import ACTIVE, MODES, make_slots, plan
@@ -84,7 +85,7 @@ def master(hass):
 class Zone(DataUpdateCoordinator):
     def __init__(self, hass, entry):
         super().__init__(hass, _LOGGER, name=DOMAIN, config_entry=entry)
-        self.cfg = {**DEFAULTS, **(entry.options or entry.data)}
+        self.cfg = house(hass).effective({**DEFAULTS, **(entry.options or entry.data)})
         self.db = journal(hass, entry)
         self.entry = entry
         self.tz = ZoneInfo(hass.config.time_zone)
@@ -196,7 +197,7 @@ class Zone(DataUpdateCoordinator):
                 return False
             self.closed = True
             self.master.zones.discard(self)
-            if not self.master.zones:
+            if not self.master.zones and not house(self.hass).updating:
                 self.master.enabled = False
             self.reservations.pop(self.entry.entry_id, None)
             return True
@@ -222,7 +223,10 @@ class Zone(DataUpdateCoordinator):
                     arm = False
             if arm is not None:
                 if arm and (
-                    not self.cfg["allow_control"]
+                    house(self.hass).updating
+                    or not self.cfg.get("price")
+                    or not self.cfg.get("outside")
+                    or not self.cfg["allow_control"]
                     or self.mode not in ACTIVE
                     or self.owned
                     or self.pause.record
@@ -350,6 +354,11 @@ class Zone(DataUpdateCoordinator):
             return
         if not self.armed and self.owned:
             await self.release()
+        if not cfg.get("price") or not cfg.get("outside"):
+            self.async_set_updated_data(
+                {"status": "set electricity price and weather in HeatShift"}
+            )
+            return
         await self.weather(ts)
         quotes = quote_map(self.hass.states.get(cfg["price"]), cfg["fee"])
         source = {

@@ -8,7 +8,7 @@
       "bounds": "Set limits within the device range with at least one device step on either side of the usual setpoint. Check air limits too.",
       "power": "A household limit requires a house power meter and rated watts.",
       "required": "Enter a name.",
-      "phases": "Select heating demand and up to three house power sensors for a resistive circuit.",
+      "phases": "Choose up to three distinct phase meters.",
       "rating": "Enter the circuit wattage for a manual demand multiplier."
     },
     "abort": {
@@ -18,17 +18,12 @@
     "step": {
       "user": {
         "title": "1 · Connect your zone",
-        "description": "Choose floor if the thermostat reads the floor probe. Choose room for ambient feedback. Outdoor temperature and a time-stamped Nord Pool price are required. The rest are optional.",
+        "description": "Choose what the thermostat measures. Main power, weather and electricity price are set separately in the HeatShift sidebar and shared by every zone.",
         "data": {
           "name": "Zone name",
           "thermostat": "Thermostat",
           "kind": "Thermostat feedback",
-          "outside": "Outdoor temperature",
-          "price": "Nord Pool price with timestamped intervals",
-          "weather": "Hourly weather forecast",
-          "air": "Independent air sensor for a floor zone",
-          "home": "Occupancy, on or home means occupied",
-          "load": "Whole-house power"
+          "air": "Independent air sensor for a floor zone"
         }
       },
       "bounds": {
@@ -44,24 +39,21 @@
       },
       "energy": {
         "title": "3 · Estimate running costs",
-        "description": "For automatic estimates select demand and up to three phase sensors with frequent readings. Alternatively select a dedicated meter and rated watts, or enter known watts and a verified multiplier. Leave blank for temperature only. Starts disarmed.",
+        "description": "Check the suggested demand signal. HeatShift uses the shared main meter or its phases for estimates. Only specify a circuit meter if it measures this heater alone.",
         "data": {
           "demand": "Heating demand (%)",
           "meter": "Dedicated circuit power meter",
           "rated_w": "Rated electrical load (W), 0 when unknown",
-          "fee": "Additional variable cost (c/kWh)",
-          "phases": "House or phase power sensors (W or kW)",
           "demand_scale": "Demand multiplier · 0 for automatic",
           "advanced": "Customize scheduling and controls"
         },
         "data_description": {
-          "fee": "Only add charges missing from the price feed. Fixed monthly fees do not vary with usage.",
           "demand_scale": "Use 1 only when the reported percentage equals actual duty. Leave both numerical power settings at 0 to learn from the meter."
         }
       },
       "preferences": {
         "title": "Scheduling and controls",
-        "description": "HeatShift starts off. Use the master switch in the HeatShift sidebar to start observation. The HeatShift sidebar lets you inspect the results and adjust comfort later. Only enable control after retiring other schedules.",
+        "description": "Leave optional overrides blank to use weather temperature and automatic phase detection. HeatShift starts off. Enable control only after retiring competing schedules.",
         "data": {
           "capacity": "Calibrated usable storage (kWh/°C), 0 disables",
           "load_limit": "Household power limit (W), 0 disables",
@@ -75,10 +67,15 @@
           "no_late_boost": "Prevent price boosts from 23:00 until midnight",
           "bootstrap": "Read recent local recorder history",
           "allow_control": "Allow manual arming of automatic control",
-          "allow_pause": "Permit timed HVAC Off in Savings"
+          "allow_pause": "Permit timed HVAC Off in Savings",
+          "outside": "Outdoor thermometer override",
+          "home": "Optional occupancy sensor",
+          "fee": "Additional variable cost (c/kWh)",
+          "phases": "Phase meter overrides (up to three)"
         },
         "data_description": {
-          "allow_pause": "Resistive circuits only. Enable only after verifying Off, Heat, reporting while off, local protection and an independent way to resume after a Home Assistant outage. Requires separate arming."
+          "allow_pause": "Resistive circuits only. Enable only after verifying Off, Heat, reporting while off, local protection and an independent way to resume after a Home Assistant outage. Requires separate arming.",
+          "fee": "Only add charges missing from the price feed. Fixed monthly fees do not vary with usage."
         }
       }
     }
@@ -91,7 +88,7 @@
       "bounds": "Set limits within the device range with at least one device step on either side of the usual setpoint. Check air limits too.",
       "power": "A household limit requires a house power meter and rated watts.",
       "required": "Enter a name.",
-      "phases": "Select heating demand and up to three house power sensors for a resistive circuit.",
+      "phases": "Choose up to three distinct phase meters.",
       "rating": "Enter the circuit wattage for a manual demand multiplier."
     },
     "abort": {
@@ -103,14 +100,9 @@
         "title": "1 · Connect your zone",
         "data": {
           "kind": "Thermostat feedback",
-          "outside": "Outdoor temperature",
-          "price": "Nord Pool price with timestamped intervals",
-          "weather": "Hourly weather forecast",
-          "air": "Independent air sensor for a floor zone",
-          "home": "Occupancy, on or home means occupied",
-          "load": "Whole-house power"
+          "air": "Independent air sensor for a floor zone"
         },
-        "description": "Choose floor if the thermostat reads the floor probe. Choose room for ambient feedback. Outdoor temperature and a time-stamped Nord Pool price are required. The rest are optional."
+        "description": "Choose what the thermostat measures. Main power, weather and electricity price are set separately in the HeatShift sidebar and shared by every zone."
       },
       "bounds": {
         "title": "2 · Set your comfort range",
@@ -125,24 +117,21 @@
       },
       "energy": {
         "title": "3 · Estimate running costs",
-        "description": "For automatic estimates select demand and up to three phase sensors with frequent readings. Alternatively select a dedicated meter and rated watts, or enter known watts and a verified multiplier. Leave blank for temperature only. Starts disarmed.",
+        "description": "Check the suggested demand signal. HeatShift uses the shared main meter or its phases for estimates. Only specify a circuit meter if it measures this heater alone.",
         "data": {
           "demand": "Heating demand (%)",
           "meter": "Dedicated circuit power meter",
           "rated_w": "Rated electrical load (W), 0 when unknown",
-          "fee": "Additional variable cost (c/kWh)",
-          "phases": "House or phase power sensors (W or kW)",
           "demand_scale": "Demand multiplier · 0 for automatic",
           "advanced": "Customize scheduling and controls"
         },
         "data_description": {
-          "fee": "Only add charges missing from the price feed. Fixed monthly fees do not vary with usage.",
           "demand_scale": "Use 1 only when the reported percentage equals actual duty. Leave both numerical power settings at 0 to learn from the meter."
         }
       },
       "preferences": {
         "title": "Scheduling and controls",
-        "description": "HeatShift starts off. Use the master switch in the HeatShift sidebar to start observation. The HeatShift sidebar lets you inspect the results and adjust comfort later. Only enable control after retiring other schedules.",
+        "description": "Leave optional overrides blank to use weather temperature and automatic phase detection. HeatShift starts off. Enable control only after retiring competing schedules.",
         "data": {
           "capacity": "Calibrated usable storage (kWh/°C), 0 disables",
           "load_limit": "Household power limit (W), 0 disables",
@@ -156,10 +145,15 @@
           "no_late_boost": "Prevent price boosts from 23:00 until midnight",
           "bootstrap": "Read recent local recorder history",
           "allow_control": "Allow manual arming of automatic control",
-          "allow_pause": "Permit timed HVAC Off in Savings"
+          "allow_pause": "Permit timed HVAC Off in Savings",
+          "outside": "Outdoor thermometer override",
+          "home": "Optional occupancy sensor",
+          "fee": "Additional variable cost (c/kWh)",
+          "phases": "Phase meter overrides (up to three)"
         },
         "data_description": {
-          "allow_pause": "Resistive circuits only. Enable only after verifying Off, Heat, reporting while off, local protection and an independent way to resume after a Home Assistant outage. Requires separate arming."
+          "allow_pause": "Resistive circuits only. Enable only after verifying Off, Heat, reporting while off, local protection and an independent way to resume after a Home Assistant outage. Requires separate arming.",
+          "fee": "Only add charges missing from the price feed. Fixed monthly fees do not vary with usage."
         }
       }
     }

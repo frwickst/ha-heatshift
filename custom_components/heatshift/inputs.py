@@ -64,7 +64,11 @@ def read(states, ts, config, price=None, sun=0.0, check_age=True, paused=False):
         return None, "Celsius required"
     probe = number(cl.attributes.get("current_temperature"), -5, 60)
     target = number(cl.attributes.get("temperature"), 0, 60)
-    outside = temperature(source("outside"))
+    outdoor = source("outside")
+    outside = temperature(outdoor)
+    if outdoor and getattr(outdoor, "domain", None) == "weather":
+        if outdoor.attributes.get("temperature_unit") in ("°C", "C"):
+            outside = number(outdoor.attributes.get("temperature"), -70, 75)
     if None in (target, probe, outside):
         return None, "missing temperature"
     air = temperature(source("air"))
