@@ -418,6 +418,37 @@ class HeatShiftPanel extends HTMLElement{
    show()
    picker.showModal()
  }
+ heatSettings(z){
+   const x=z.external
+   if(!x)return ""
+   return `<details id="external"><summary>External heat${x.external_heat?" · Connected":""}</summary>
+    <p>Optional. Choose a nearby sauna, stove thermometer or on/off indicator. HeatShift only reads this device.</p>
+    <label style="display:block">Heat source<select style="display:block;width:100%;max-width:100%;margin-top:8px" id="heat-source"></select></label>
+    <label id="heat-threshold">Hot at · °C<input id="heat-temp" type="number" step="any" min="0" max="500" required value="${x.external_threshold}"></label>
+    <label id="heat-delay">Cooldown · min<input id="heat-tail" type="number" min="0" max="360" required value="${x.external_tail}"></label>
+    <p>While on or hot, and during cooldown, HeatShift skips price boosts and excludes these readings from normal learning. Comfort limits still apply. Changing the source or thresholds retrains this zone.</p></details>`
+ }
+ setupHeat(z){
+   const select=this.root.querySelector("#heat-source")
+   if(!select)return
+   const current=z.external.external_heat
+   const label=id=>this.h.states?.[id]?.attributes?.friendly_name||id
+   select.add(new Option("None", ""))
+   if(current)select.add(new Option(label(current), current,true,true))
+   const sync=()=>{
+     this.root.querySelector("#heat-threshold").style.display=/^(climate|sensor)\./.test(select.value)?"":"none"
+     this.root.querySelector("#heat-delay").style.display=select.value?"":"none"
+   }
+   sync()
+   select.onchange=sync
+   this.root.querySelector("#external").ontoggle=e=>{
+     if(!e.target.open)return
+     e.target.ontoggle=null
+     const ids=Object.keys(this.h.states||{}).filter(id=>id!==current&&id!==z.thermostat&&id!==z.room_sensor&&
+       (/^(climate|switch|input_boolean|binary_sensor)\./.test(id)||id.startsWith("sensor.")&&this.h.states[id].attributes?.unit_of_measurement==="°C"))
+     for(const id of ids.sort((a,b)=>label(a).localeCompare(label(b))))select.add(new Option(label(id)+" · "+id,id))
+   }
+ }
  async save(e){
   e.preventDefault()
   const form=e.target
@@ -426,7 +457,12 @@ class HeatShiftPanel extends HTMLElement{
   if(form.elements.no_late_boost)values.no_late_boost=form.elements.no_late_boost.checked
   form.querySelector(".primary").disabled=true
   try{
-    await this.h.callWS({type:"heatshift/tune",zone:this.zone.id,settings:values,original:this.zone.settings,savings:form.querySelector("#savings").checked,original_mode:this.zone.mode})
+    const ext=this.zone.external?{previous_external:this.zone.external,external:{
+      external_heat:form.querySelector("#heat-source").value,
+      external_threshold:form.querySelector("#heat-temp").valueAsNumber,
+      external_tail:form.querySelector("#heat-tail").valueAsNumber
+    }}:{}
+    await this.h.callWS({type:"heatshift/tune",zone:this.zone.id,...ext,settings:values,original:this.zone.settings,savings:form.querySelector("#savings").checked,original_mode:this.zone.mode})
     await this.load(this.zone.id)
     const msg=this.root.querySelector("#notice")
     if(msg)msg.textContent="Zone settings saved."
@@ -508,6 +544,10 @@ class HeatShiftPanel extends HTMLElement{
     <div class="mobile pair"><select id="zone" aria-label="Zone">${zones.map(v=>`<option value="${html(v.id)}" ${v.id===z.id?"selected":""}>${html(v.name)}</option>`).join("")}</select><a href="${add}">＋ Add zone</a></div>
     <div class="row" style="margin-top:10px"><div><h2>${html(z.name)}</h2><p><span class="mint">${html(d.status)}</span> · ${z.armed?"Control on":z.resuming?"Resume pending":"Control off"}<br class="mobile"><span class="sep"> · </span>${z.kind==="floor"?"Floor":"Room"} ${num(d.probe,1,"°C")}${d.air!=null?` · Air ${num(d.air,1,"°C")}`:""}</p></div><button data-action="tune">Tune zone</button></div>
     ${!on?`<p class="notice">${this.r.recorder_history?"Includes local Recorder history. ":""}Read-only setpoint simulation · Outdoor temperature held constant, with no timed pauses or thermostat commands.</p>`:""}
+    ${z.external?.external_heat?`<details class="notice"><summary>${html(this.h.states?.[z.external.external_heat]?.attributes?.friendly_name||z.external.external_heat)} · ${html(d.external_status||"Waiting")}${d.external_temperature!=null?" · "+num(d.external_temperature,1,"°C"):""}</summary>
+    <p>${["Heating","Residual heat"].includes(d.external_status)?"Price boosts paused. Comfort limits still apply.":d.external_status==="Unavailable"?"No heat assumed. Missing readings are excluded from learning.":"Boosts follow the normal plan."}</p>
+    <p>${num((d.external_minutes??0)/60,1," h")} excluded for external heat in the last fit · ${d.external_sessions||0} eligible sessions</p>
+    <p>${d.external_delta!=null?"Median difference from the usual probe forecast over one hour · "+(d.external_delta>0?"+":"")+num(d.external_delta,2,"°C")+". Other heat gains can contribute.":"A validated model and three sessions with a stable target are needed for a one-hour estimate."}</p></details>`:""}
     <div id="notice" role="status" class="mint"></div>
     <nav><div class="tabs">${tab("past",!f,"History")}${tab("future",!!f,"Forecast")}</div>${f?`<p>${span}</p>`:`<div class="tabs">${[1,7,30].map(day=>tab("days-"+day,this.days===day,day===1?"24 h":day+" days")).join("")}</div>`}</nav>
     ${x.energy==null?`<div class="metrics">${tile("Usual target",num(s.base,1,"°C"),z.kind==="floor"?"Floor":"Room")}${tile(f?"In 2 hours":"Current probe",num(f?rows[7]?.probe:d.probe,1,"°C"),f?"Temperature forecast":"Thermostat")}${tile("Outside range",num(minutes,0," min"),f?"Forecast":num(x.observed/60,1," h observed"))}</div><p class="notice">${d.power_method==="Uncalibrated"?"Zone kWh and cost need a circuit meter or a calibrated power estimate. The home graph uses the main meter.":"No zone power data for this interval."}</p>`:`<div class="metrics">${tile(f?"Forecast cost":"Estimated cost",eur(x.cost),money,"orange")}${tile("Electricity",num(x.energy,2," kWh"),html(d.power_method||"No data"))}${f?tile(diff<0?"Extra cost":"Potential saving",eur(diff==null?null:Math.abs(diff)),"vs usual target",diff>0?"mint":""):tile("Outside range",num(minutes,0," min"),num(x.observed/60,1," h observed"))}</div>`}
@@ -553,6 +593,7 @@ class HeatShiftPanel extends HTMLElement{
     ${this.r.defaults?`<p>${z.overrides?.length?"Custom settings · "+z.overrides.map(k=>html(k.replaceAll("_"," "))).join(", "):"Using household defaults"}</p><button type="button" data-action="inherit">Use household defaults</button><p>Resets comfort, pauses, fees and timing when saved. Thermostat limits stay unchanged.</p>`:""}
     <label class="choice"><span class="row">Savings profile<input type="checkbox" id="savings" ${z.mode==="savings"?"checked":z.kind==="floor"&&s.air_low==null?"disabled":""}></span></label>
     <p>${z.kind==="floor"&&s.air_low==null?"Savings needs an independent room sensor. Add one under Manage thermostats.":"Savings uses your room limits and calibrated heating power. Turning it off returns to Advisory."}</p>
+    ${this.heatSettings(z)}
     <details id="bands" ${z.mode==="savings"?"open":""}><summary>Room comfort and savings</summary>
     <p>Room limits · ${z.kind==="floor"&&s.air_low==null?"connect an air sensor":num(s.air_low??s.low)+"–"+num(s.air_high??s.high)+"°C"}. These limits take priority. Review them under Thermostat limits below.</p>
     ${Object.entries(prefs).slice(0,5).map(([k,label])=>field(k,label,s[k])).join("")}
@@ -572,6 +613,7 @@ class HeatShiftPanel extends HTMLElement{
     ${Object.entries({minimum:"Hold · 15 min intervals",fee:"Extra fee · c/kWh",night_start:"Night starts · hour",night_end:"Night ends · hour",night_drop:"Night reduction · °C",away_drop:"Away reduction · °C"}).map(([k,v])=>field(k,v,s[k])).join("")}
     <label class="choice"><span class="row">Skip boosts from 23:00<input type="checkbox" name="no_late_boost" ${s.no_late_boost?"checked":""}></span></label></details>`:""}<p id="err" role="alert">${z.armed?"Disarm before editing.":"Saving updates this zone. It does not enable heating."}</p>
     <div class="row"><a href="${manage}">Thermostats ↗</a><button type="submit" class="primary" ${z.armed||z.resuming?"disabled":""}>Save changes</button></div></form></dialog></main>`
+  this.setupHeat(z)
   for(const bar of this.root.querySelectorAll(".hour")){
     bar.onfocus=bar.onpointerenter=bar.onclick=()=>this.root.querySelector(".inspect").textContent=bar.title
   }

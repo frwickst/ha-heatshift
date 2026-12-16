@@ -159,12 +159,14 @@ class Wizard:
         )
 
     def finish(self, preferences):
+        from . import external
         from .const import SAVINGS
 
         config = {
             **DEFAULTS,
             **house(self.hass).defaults,
             **{k: self.original[k] for k in SAVINGS if k in self.original},
+            **{k: self.original[k] for k in external.DEFAULTS if k in self.original},
             **self.data_in,
             **self.comfort,
             **self.energy,

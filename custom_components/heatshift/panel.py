@@ -7,7 +7,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from . import relay
+from . import external, relay
 from .comparison import recorded, totals
 from .const import DOMAIN
 from .dashboard import dashboard
@@ -81,6 +81,9 @@ def detail(z):
         if z.climate
         else None,
         cal=z.calibration,
+        external=external.settings(z.cfg),
+        thermostat=z.cfg["thermostat"],
+        room_sensor=z.cfg.get("air"),
         settings={k: z.cfg[k] for k in EDIT if k in z.cfg},
         data={**z.data, **z.observer.readings()},
         relay=z.observer.live(),
@@ -155,6 +158,8 @@ async def overview(hass, connection, msg):
         vol.Required("zone"): str,
         vol.Required("settings"): dict,
         vol.Required("original"): dict,
+        vol.Optional("external"): dict,
+        vol.Optional("previous_external"): dict,
         vol.Optional("savings"): bool,
         vol.Optional("original_mode"): str,
     }
@@ -203,11 +208,24 @@ async def tune(hass, connection, msg):
             return fail(
                 "Keep at least one thermostat step on either side of the usual target and check the air limits."
             )
+        previous = external.settings(z.cfg)
+        source = msg.get("external", previous)
+        if "external" in msg and msg.get("previous_external") != previous:
+            return fail("Heat source changed. Refresh and try again.")
+        if source != previous:
+            try:
+                external.validate(hass, cfg, source)
+            except ValueError as exc:
+                return fail(str(exc))
+            cfg.update(source)
         shared = house(hass)
-        local = shared.local({**settings(z.entry), **values})
+        local = shared.local({**settings(z.entry), **values, **source})
         local["overrides"] = [k for k in PREFERENCES if cfg[k] != shared.defaults[k]]
         hass.config_entries.async_update_entry(z.entry, options=local)
         z.cfg = cfg
+        if source != previous:
+            z.external = external.Source(cfg)
+            z.last_train = z.response_key = None
         if "savings" in msg and msg["savings"] != (z.mode == "savings"):
             z.mode = "savings" if msg["savings"] else "advisory"
             await z.work(z.db.save, "mode", z.mode)
@@ -269,6 +287,6 @@ async def setup_panel(hass):
         "heatshift-panel",
         sidebar_title="HeatShift",
         sidebar_icon="mdi:heating-coil",
-        module_url="/heatshift-assets/heating-panel.js?v=1.11.0",
+        module_url="/heatshift-assets/heating-panel.js?v=1.12.0",
         require_admin=True,
     )

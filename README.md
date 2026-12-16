@@ -110,6 +110,34 @@ Under **Tune zone → Heating pauses**, set the maximum duration in 15-minute st
 
 While paused, Home Assistant checks the device each minute and attempts early restoration on missing inputs, changed prices, temperature limits or continued heat demand. Manual mode changes disarm control. The journal keeps a pending restoration across a restart. Confirm restoration on the device before deleting a zone or changing its inputs.
 
+## External heat
+
+For a floor warmed by a nearby sauna, or a room with a stove, turn off automatic
+control for that zone and open **HeatShift → Tune zone → External heat**. Choose
+a separate climate device, Celsius temperature sensor or on/off indicator. Save,
+check the forecast and enable automatic control again once the model is ready.
+The source is optional and read-only. You can connect it to more than one zone.
+
+A climate device in heat mode counts as on even between relay cycles. Its
+measured temperature can still signal residual heat when switched off. Set
+the hot threshold (default 35°C) above its usual idle temperature. Cooldown
+(default 60 minutes, rounded up to five minutes) starts after the source goes
+off and cools below the threshold. On/off indicators use cooldown alone.
+
+HeatShift rechecks every five minutes and skips price-driven boosts and new
+timed pauses while the zone is affected. Comfort limits take priority. It
+keeps actual energy and cost history, but excludes affected intervals and
+unknown source coverage from thermal training. An unavailable source cannot
+request reduced heating. A long gap can leave too little data for control.
+
+With history import enabled HeatShift reads local Recorder events. It retains
+up to 30 days of five-minute source flags for model fitting. The **External
+heat** sensor and zone panel show the status. After three eligible sessions
+and validation, the panel also shows the median difference between observed
+probe temperature and the ordinary one-hour forecast, using one complete hour
+at a stable target per session. This estimate can include other heat gains.
+It is diagnostic only and never credited as electricity savings.
+
 ## Zone inputs
 
 | Input | Meaning |

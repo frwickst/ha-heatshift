@@ -30,6 +30,8 @@ def run(folder):
     )
     for z in fixture["zones"]:
         z["settings"] = {**PREFERENCES, **z["settings"]}
+        z["external"] = dict(external_heat="climate.sauna", external_threshold=35, external_tail=60)
+        z["data"].update(external_status="Residual heat", external_temperature=52)
         z["relay"] = dict(
             state="Heating",
             watts=600,
@@ -79,6 +81,7 @@ def run(folder):
           r.sources={load:null,weather:"weather.home",price:"sensor.price"}
           const states={}
           for(const [entity_id,attributes] of [
+            ["climate.sauna",{friendly_name:"Sauna"}],["switch.stove",{friendly_name:"Stove"}],
             ["sensor.power",{unit_of_measurement:"W",friendly_name:"House meter"}],
             ["sensor.price",{raw_today:[{}]}],["weather.home",{temperature_unit:"°C"}]
           ])states[entity_id]={entity_id,attributes}
@@ -91,7 +94,7 @@ def run(folder):
             if(msg.type==="heatshift/master"){window.gate=msg.enabled;return msg.enabled}
             if(msg.type==="heatshift/defaults"){r.defaults=msg.settings;return true}
             let selected=msg.zone||r.selected
-            if(msg.settings){r.zones.find(z=>z.id===selected).settings=msg.settings;return true}
+            if(msg.settings){window.tuned=msg.external;r.zones.find(z=>z.id===selected).settings=msg.settings;return true}
             return {...r,enabled:!!window.gate,selected,history:r.histories[selected][msg.days]}
           }}
         }""",
@@ -213,6 +216,14 @@ def run(folder):
                 page.locator("#cooling summary").click()
             page.locator('[data-action="tune"]').click()
             assert page.locator("dialog").is_visible()
+            page.locator("#external summary").click()
+            assert page.locator("#heat-source").input_value() == "climate.sauna"
+            page.locator("#heat-source").select_option("switch.stove")
+            assert not page.locator("#heat-temp").is_visible()
+            page.locator("#heat-source").select_option("climate.sauna")
+            page.locator("#heat-temp").fill("36")
+            assert page.locator("dialog").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+            page.locator("#external summary").click()
             if page.locator("#bands").evaluate("el=>el.open"):
                 if width in (1440, 390):
                     page.screenshot(path=folder / f"tune-{width}.png")
@@ -232,6 +243,7 @@ def run(folder):
             page.locator("input[name=spread]").fill("4")
             page.locator("dialog .primary").click()
             page.locator("#notice").get_by_text("Settings saved", exact=False).wait_for()
+            assert page.evaluate("window.tuned.external_threshold") == 36
             if width < 950:
                 page.locator("#zone").select_option("1")
                 page.locator("#zone").select_option("0")

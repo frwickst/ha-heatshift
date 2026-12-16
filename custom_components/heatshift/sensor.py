@@ -35,6 +35,7 @@ RELAY = {
 }
 
 METRICS = {
+    "external_status": ("External heat", None),
     **RELAY,
     "status": ("Status", None),
     "action": ("Strategy", None),
@@ -175,6 +176,8 @@ class Reading(ZoneEntity, SensorEntity):
 
     @property
     def native_value(self):
+        if self.key == "external_status" and not self.coordinator.cfg.get("external_heat"):
+            return "Not configured"
         value = self.coordinator.data.get(self.key)
         if self.key in RELAY or self.key in (
             "power_method",
@@ -194,6 +197,12 @@ class Reading(ZoneEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        if self.key == "external_status":
+            return {
+                k: v
+                for k, v in self.coordinator.data.items()
+                if k.startswith("external_") and k != self.key
+            }
         if self.key == "cooling_range":
             d = self.coordinator.data
             return {

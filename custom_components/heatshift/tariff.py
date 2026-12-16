@@ -119,7 +119,7 @@ def solve(r, slots, p, lo=None, hi=None):
     for x in reversed(slots):
         choices = (
             restricted
-            if (p.no_late_boost and x.hour == 23 or x.guarded or x.away or x.setback)
+            if (p.no_late_boost and x.hour == 23 or x.external or x.guarded or x.away or x.setback)
             else normal
         )
         following = []

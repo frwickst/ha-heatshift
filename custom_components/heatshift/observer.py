@@ -98,7 +98,7 @@ def recorder(hass, ids, start, end):
     )
 
 
-def aggregate(db, end, tz, ids, nominal, controls, raw, begin, cfg, source):
+def aggregate(db, end, tz, ids, nominal, controls, raw, begin, cfg, source, clean=None):
     """Use only closed blocks. A later calibration cannot rewrite past energy."""
     manual = cfg.get("rated_w")
     rows = db.samples(end, 14)
@@ -149,6 +149,7 @@ def aggregate(db, end, tz, ids, nominal, controls, raw, begin, cfg, source):
     )
     policy = Policy(**{k: cfg[k] for k in Policy.__dataclass_fields__ if k in cfg})
     totals = daily(rows, end, tz, source, policy, ledger)
+    training = rows if clean is None else [r for r in rows if r.ts in clean]
     return dict(
         periods=periods,
         calibration=cal,
@@ -160,7 +161,9 @@ def aggregate(db, end, tz, ids, nominal, controls, raw, begin, cfg, source):
         counter_estimate=window.get("energy") if window["minutes"] * 60 == end - begin else None,
         through=end,
         comparison=relay.compare(comparison.recorded(db, today, end), ledger),
-        response=relay.response(ledger, rows, cfg["low"]) if rows and rows[-1].ts == end else {},
+        response=relay.response(ledger, training, cfg["low"])
+        if training and training[-1].ts == end
+        else {},
         confirmed=any(b["seconds"] for t, b in ledger.items() if t >= end - 10800),
         recent=ledger.get(end - 300),
     ), totals
@@ -292,6 +295,7 @@ class Observer:
                 begin,
                 z.cfg.copy(),
                 rating(z.cfg, z.calibration),
+                z.external.clean.copy() if z.external.entity else None,
             )
             self.report = report
             self.today = today

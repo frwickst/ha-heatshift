@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from statistics import mean, median
 
-from . import comparison
+from . import comparison, external
 from .energy import daily, priced, projection, rating
 from .inputs import backfill, policy, power, quote_map, read, supports
 from .planner import make_slots, plan
@@ -126,7 +126,7 @@ async def snapshot(hass, owner, key, stamp, func, *args):
         return rows
 
 
-def simulate(cfg, climate, obs, rows, quotes, tz, cal, mode):
+def simulate(cfg, climate, obs, rows, quotes, tz, cal, mode, source=None):
     """An ephemeral setpoint simulation, without controller or pause side effects."""
     p = policy(cfg, climate)
     ts = obs.ts
@@ -148,7 +148,12 @@ def simulate(cfg, climate, obs, rows, quotes, tz, cal, mode):
             else x
             for x in slots
         ]
-    model, v = learn(rows, p.rated_w)
+    source = source or external.Source(cfg)
+    slots = source.slots(slots)
+    model, v = learn([r for r in rows if source.allowed(r.ts)], p.rated_w)
+    if source.entity:
+        source.estimate(rows, model if v.ready else None)
+        data.update(source.data)
     data.update(
         horizon=len(slots),
         model_samples=model.count if model else 0,
@@ -229,6 +234,8 @@ async def dashboard(hass, shared, z, now, days, enabled):
         if obs:
             excluded = await z.work(z.db.pause_times, now)
             try:
+                source = external.Source(cfg)
+                await source.refresh(hass, now, True, cfg["bootstrap"])
                 result["preview"] = await z.work(
                     simulate,
                     cfg,
@@ -239,6 +246,7 @@ async def dashboard(hass, shared, z, now, days, enabled):
                     z.tz,
                     z.calibration,
                     z.mode,
+                    source,
                 )
             except Exception:
                 _LOGGER.warning("Unable to simulate a read-only plan", exc_info=True)

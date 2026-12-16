@@ -81,7 +81,7 @@ def optimize(m, initial, slots, p, previous, hold):
     # Only buy extra heat in advance of a more expensive interval.
     charge = [
         shifting
-        and not (x.away or x.setback or x.guarded or p.no_late_boost and x.hour == 23)
+        and not (x.external or x.away or x.setback or x.guarded or p.no_late_boost and x.hour == 23)
         and max(rates[i + 1 :], default=x.price) - x.price >= max(0.01, p.spread)
         for i, x in enumerate(slots)
     ]
@@ -174,7 +174,7 @@ def optimize(m, initial, slots, p, previous, hold):
                 elif (
                     left
                     and a <= prior <= b
-                    and not (prior > base and (late or x.away or x.setback))
+                    and not (prior > base and (x.external or late or x.away or x.setback))
                 ):
                     choices = (prior,)
                 else:

@@ -41,6 +41,8 @@ def assess(m, initial, slots, p, d, c, prior, cfg, hold=0):
     def skip(status):
         return d, {**meta, "pause_status": status}
 
+    if slots and slots[0].external:
+        return skip("external heat")
     if p.kind == "heat_pump":
         return skip("resistive zones only")
     if not c.horizon or prior is None:

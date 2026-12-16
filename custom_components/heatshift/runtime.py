@@ -12,7 +12,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
-from . import comparison, tariff
+from . import comparison, external, tariff
 from .calibration import from_recorder
 from .coast import assess
 from .const import DEFAULTS, DOMAIN, SOURCES
@@ -125,6 +125,7 @@ class Zone(DataUpdateCoordinator):
         self.model = None
         self.response = None
         self.response_key = None
+        self.external = external.Source(self.cfg)
         self.cooling = Cooling()
         self.pause = Pause(self)
         self.observer = Observer(self)
@@ -144,6 +145,7 @@ class Zone(DataUpdateCoordinator):
 
     async def start(self):
         meta = await self.work(self.db.init, {k: self.cfg.get(k) for k in SOURCES})
+        self.external = external.Source(self.cfg, meta.get("external"))
         self.cal_key = [
             self.cfg.get(k) for k in ("thermostat", "kind", "phases", "demand", "meter")
         ]
@@ -526,11 +528,20 @@ class Zone(DataUpdateCoordinator):
             ts,
             30 if self.last_train is None or ts - self.last_train >= 21600 else 2,
         )
-        if self.last_train is None or ts - self.last_train >= 21600:
+        train = self.last_train is None or ts - self.last_train >= 21600
+        await self.external.refresh(self.hass, ts, train, cfg["bootstrap"])
+        if train:
             paused = await self.work(self.db.pause_times, ts)
-            training = [x for x in rowset if x.ts not in paused]
+            training = [x for x in rowset if x.ts not in paused and self.external.allowed(x.ts)]
             self.model, self.validation = await self.work(learn, training, pol.rated_w)
             self.cooling = await self.work(learn_cooling, training, self.model, pol.rated_w)
+            if self.external.entity:
+                cache = await self.work(
+                    self.external.estimate,
+                    [x for x in rowset if x.ts not in paused],
+                    self.model if self.validation.ready else None,
+                )
+                await self.work(self.db.save, "external", cache)
             self.last_train = ts
         if (
             cfg.get("phases")
@@ -574,6 +585,7 @@ class Zone(DataUpdateCoordinator):
                 else x
                 for x in slots
             ]
+        slots = self.external.slots(slots)
         # Fail closed when any required input or evidence is lost.
         block = ""
         if not supports(pol, cl):
@@ -610,7 +622,11 @@ class Zone(DataUpdateCoordinator):
                 excluded = await self.work(self.db.pause_times, ts)
                 self.response = await self.work(
                     tariff.identify_response,
-                    [row for row in history if row.ts not in excluded],
+                    [
+                        row
+                        for row in history
+                        if row.ts not in excluded and self.external.allowed(row.ts)
+                    ],
                     model.kw,
                     model.scale,
                     model.source == "meter",
@@ -666,6 +682,7 @@ class Zone(DataUpdateCoordinator):
             if pol.capacity and cfg["kind"] == "floor"
             else None,
         }
+        data.update(self.external.data)
         rating_info = rating(cfg, self.calibration)
         label, watts, scale = rating_info
         cal = self.calibration or {}
@@ -750,6 +767,7 @@ class Zone(DataUpdateCoordinator):
                 and (
                     start != self.last_slot
                     or force
+                    or (slots[0].external and obs.target > pol.base and decision.target <= pol.base)
                     or decision.reason in ("comfort limit", "power limit")
                 )
             ):

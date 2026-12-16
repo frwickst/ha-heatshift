@@ -101,6 +101,7 @@ class Slot:
     guarded: bool = False
     setback: float = 0.0
     day_average: float | None = None
+    external: bool = False
 
 
 def epoch(text):
@@ -287,7 +288,7 @@ def plan(
             elif (
                 left > 0
                 and last in actions
-                and not (last > base and p.no_late_boost and slot.hour == 23)
+                and not (last > base and (slot.external or p.no_late_boost and slot.hour == 23))
             ):
                 allowed = [last]
             else:
@@ -302,6 +303,7 @@ def plan(
                             and slot.price - later >= p.spread * 0.20
                             or a > base
                             and future - slot.price >= p.spread * 0.5
+                            and not slot.external
                             and not slot.away
                             and not slot.setback
                             and mode != "away"
@@ -368,6 +370,8 @@ def plan(
         if discomfort(initial, p)
         else "power limit"
         if slots[0].guarded
+        else "external heat"
+        if slots[0].external and target == p.base
         else "away"
         if mode == "away" or slots[0].away
         else "night"
