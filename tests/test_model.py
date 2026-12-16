@@ -130,3 +130,75 @@ def test_native_datetime_quotes():
     for key in ["start", "end"]:
         rows[0][key] = datetime.fromisoformat(rows[0][key])
     assert prices({"raw_today": rows}, "c/kWh") == {NOW: 4.0}
+
+
+def test_recover_peak_without_end_debt():
+    from custom_components.heatshift.planner import simulate
+    from custom_components.heatshift.thermal import Model
+
+    model = Model(
+        (0.009, 0.125, 0.073, 0.4, 0.007, 0),
+        (0.001, 0.027, 0.031, 0, 0),
+        (0.115, 0.177, 0.09, 0),
+        "demand",
+        800,
+        scale=2.5,
+        kw=2,
+    )
+    s = State(24.1, 21.94)
+    policy = Policy(23, 24, 25.5, air_low=19, air_high=24, kind="floor")
+    series = [
+        replace(x, outside=3, drying=i < 4, external=i < 4)
+        for i, x in enumerate(slots([10] * 32 + [20] * 36 + [27] * 20 + [17] * 16, 22))
+    ]
+    d = plan(model, s, series, policy)
+    usual, _, _ = simulate(model, s, series, [24] * len(series))
+    assert d.cost < d.baseline_cost
+    assert min(d.path[68:88]) < 24
+    assert set(d.path[:4]) == {24}
+    assert all(t <= 24 for t, slot in zip(d.path, series, strict=True) if slot.hour == 23)
+    assert d.states[-1].probe >= usual[-1].probe - 0.15
+    assert d.states[-1].air >= usual[-1].air - 0.1
+    assert all(19 <= x.air <= 24 and 23 <= x.probe <= 25.5 for x in d.states)
+
+
+def test_duty_checks_out_of_sample_weather_signal():
+    from custom_components.heatshift.thermal import fit_duty
+
+    rows = [((1.0, 0.0, 0.0, 0.0, v), 0.4 + 0.12 * v) for v in [-1, 0, 1] * 80]
+    assert len(fit_duty(rows)) == 5
+    assert len(fit_duty(rows[:100])) == 4
+    assert len(fit_duty([(x, 0.4) for x, _ in rows])) == 4
+
+
+def test_forecast_matches_closed_intervals_only(tmp_path):
+    import json
+
+    from custom_components.heatshift.comparison import forecast_check
+
+    db = Journal(tmp_path / "journal")
+    db.init({})
+    ts = NOW // 900 * 900
+    db.append(
+        [Sample(ts, 23, 23, 0, 20), Sample(ts + 7200, 23.1, 23, 0, 20.2)],
+        ts,
+        {"predicted": 23.3, "air_predicted": 20.1},
+    )
+    with db.connect() as conn:
+        for i in range(2):
+            conn.execute(
+                "INSERT INTO comparisons VALUES (?,?)",
+                (ts + i * 900, json.dumps({"forecast_energy": 0.12})),
+            )
+        for i in range(6):
+            conn.execute(
+                "INSERT INTO relay_blocks VALUES (?,?)",
+                (ts + i * 300, json.dumps({"energy": 0.05, "supervised": i != 5})),
+            )
+    check = forecast_check(db, ts + 7200)
+    assert check["count"] == 1
+    assert check["probe"] == pytest.approx(0.2)
+    assert check["air"] == pytest.approx(0.1)
+    assert check["matched_minutes"] == 15
+    assert check["observed"] == pytest.approx(0.15)
+    assert check["predicted"] == 0.12

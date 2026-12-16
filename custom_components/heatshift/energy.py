@@ -102,7 +102,7 @@ def projection(m, state, slots, decision, pol, mode):
             band = dict(room_min=lo, room_max=hi, room_temp=air, day_average=slot.day_average)
 
         base = base_for(pol, slot, mode)
-        kwh = m.effort(state, target) * m.kw / 4 if m.kw else None
+        kwh = m.effort(state, target, slot.outside) * m.kw / 4 if m.kw else None
         off = bool(decision.paused and decision.paused[i])
         if decision.recovery_energy:
             kwh = decision.recovery_energy[i]
@@ -115,13 +115,14 @@ def projection(m, state, slots, decision, pol, mode):
             if target < base
             else "Maintain"
         )
-        usual = m.effort(baseline, base) * m.kw / 4 if m.kw else None
+        usual = m.effort(baseline, base, slot.outside) * m.kw / 4 if m.kw else None
         baseline = m.advance(baseline, base, slot.outside, slot.sun)
         state = next_state
         rows.append(
             dict(
                 at=slot.ts,
                 phase=phase,
+                drying=slot.drying,
                 target=target,
                 probe=round(state.probe, 2),
                 air=round(state.air, 2) if state.air is not None else None,

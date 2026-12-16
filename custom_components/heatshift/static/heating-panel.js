@@ -81,22 +81,33 @@ header [data-action=settings],header [data-action=back]{margin-left:auto}header 
 main .box h3,main section{min-width:0;overflow-wrap:anywhere}
 @media(max-width:800px){.pref-grid,.day-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:420px){.unit{min-width:115px}.pref-grid input[type=number]{width:65px}.pref-grid label{gap:4px;font-size:13px}.save-bar button{font-size:13px}}
-.day-grid{margin:0 0 22px;align-items:start}.day-grid p{margin:7px 0 0}
-.consumption{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:15px 0}
-.consumption strong{display:block;font-size:clamp(17px,1.8vw,25px);font-weight:500;letter-spacing:-.6px}
-.hourly,.price-strip{display:flex;align-items:flex-end;gap:3px;height:118px;margin-top:16px;border-bottom:1px solid var(--border);background:repeating-linear-gradient(to top,transparent 0,transparent calc(33% - 1px),#303338 33%)}
-.hour,.price-strip i{flex:1;background:#545c6a}
-.hour{display:flex;flex-direction:column-reverse;height:100%;background:none;cursor:pointer}
+.power{margin-bottom:16px}
+.home-title{flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:12px}
+.home-title span{font-size:17px;font-weight:500}.home-title small{margin-right:5px}
+.day-grid{gap:0;margin-top:16px}.home-day{min-width:0;padding-right:24px}
+.home-day+.home-day{padding:0 0 0 24px;border-left:1px solid var(--border)}
+.home-day h3{font-size:15px}.home-day h3 small{margin-left:4px;font-weight:400}
+.day-total{margin:3px 0 18px;flex-wrap:wrap}
+.day-total strong{font-size:clamp(20px,1.9vw,26px);font-weight:500;letter-spacing:-.6px}
+.load-chart{display:grid;grid-template-columns:24px minmax(0,1fr);gap:0 5px}
+.load-scale{display:flex;flex-direction:column;justify-content:space-between;align-items:end;margin:-7px 0}
+.load-axis{position:relative;grid-column:2;display:flex;justify-content:space-between;margin:5px 0 9px}
+.load-axis small[style]{position:absolute;transform:translateX(-50%)}
+.load-chart small{font-size:11px}
+.hourly{display:flex;gap:clamp(1px,.27vw,4px);height:122px;background:linear-gradient(to bottom,var(--border) 1px,transparent 1px,transparent calc(50% - .5px),var(--border) 50%,transparent calc(50% + .5px));border-bottom:1px solid var(--border)}
+.hour{flex:1;display:flex;flex-direction:column-reverse;height:100%;cursor:pointer;position:relative}
 .hour i{display:block;background:var(--mint)}.hour i+i{background:repeating-linear-gradient(130deg,#ff994c 0 3px,#b96635 3px 6px)}
 .day-grid .gap{background:repeating-linear-gradient(130deg,transparent 0 4px,#33363b 4px 6px)}
-.hour:hover,.hour:focus{outline:1px solid white}.inspect{padding:9px 0;color:#ddd;border-top:1px solid var(--border)}
-.axis{margin:4px 0 10px}.axis small{font-size:11px}
-.price-strip{height:68px;gap:1px;margin-top:10px}.price-strip i{position:relative}.price-strip .up{background:var(--mint)}.price-strip .down{background:var(--ink)}.here{outline:1px solid white}
+.hour.now-hour:after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:3px;background:white}
+.hour:hover,.hour:focus{outline:1px solid white;outline-offset:0}
+.energy-key{flex-wrap:wrap;gap:2px 6px}.energy-key small:last-child{margin-left:auto}
+.inspect{margin-top:8px;color:#ddd}.load-help{border-top:1px solid var(--border);padding-top:10px;margin-top:14px}
+.load-help p{margin:6px 0}.timing{margin-top:14px}.timing>.row{flex-wrap:wrap}.timing p{margin-top:6px}
+@media(max-width:800px){.home-day{padding-right:0}.home-day+.home-day{padding:14px 0 0;margin-top:14px;border:0;border-top:1px solid var(--border)}.hourly{height:92px}}
+@media(max-width:400px){.energy-key small{font-size:11px}.load-chart{grid-template-columns:16px minmax(0,1fr)}}
 .period{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;font-size:13px;gap:8px;padding:4px 0}
 .period b{font-weight:500;text-align:right}.current{background:#ffffff0b;box-shadow:-5px 0 var(--ink)}
 .plan-title{border-top:1px solid var(--border);margin-top:11px;padding-top:12px}
-.timing{container-type:inline-size}@container(max-width:440px){.price-strip.dense{gap:0}.price-strip.dense i:nth-child(4n){box-shadow:inset -1px 0 #191b1f80}}.price-strip .pause{background:#bfc9ff}
-.timing .axis small{text-align:center}.timing .axis{gap:2px}
 .timing .period{grid-template-columns:1fr minmax(0,2fr) 1fr}.period span:nth-child(2){text-align:center}.period span span{display:inline-block}
 .period .up{color:var(--mint)}.period .down{color:var(--ink)}.period .pause{color:#bfc9ff}
 .timing .plan-title{margin-bottom:6px}.timing .tag{white-space:nowrap}
@@ -288,26 +299,57 @@ class HeatShiftPanel extends HTMLElement{
      form.querySelector("#feedback").textContent=err.message||"Unable to save settings."
    }
  }
- dayCards(d,z){
+ homeElectricity(){
    const el=this.r.electricity
    if(!el)return ""
+   const days=[el,el.tomorrow].filter(Boolean)
+   const top=Math.max(1,...days.flatMap(day=>day.hours.map(h=>h.actual+h.forecast)))
+   const scale=Math.ceil(top/2)*2
+   const energy=v=>num(v,1," kWh")
+   const clock=t=>this.when(t,false)
+   const dayBlock=(day,index)=>{
+     const hours=day.hours,first=hours[0].at
+     const name=index?"Tomorrow":"Today"
+     const peak=hours.filter(h=>!h.missing).sort((a,b)=>b.actual+b.forecast-a.actual-a.forecast)[0]
+     const labels=hours.map(h=>clock(h.at))
+     const time=(h,i)=>labels.indexOf(labels[i])===labels.lastIndexOf(labels[i])?labels[i]:new Date(h.at*1000).toLocaleTimeString("en-GB",{timeZone:this.r.timezone,hour:"2-digit",minute:"2-digit",timeZoneName:"shortOffset"})
+     const bars=hours.map((h,i)=>{
+       const current=h.at<=this.r.now&&this.r.now<h.at+3600
+       const title=[time(h,i),h.recorded_minutes?energy(h.actual)+" recorded":"",h.recorded_minutes+h.missing<60?energy(h.forecast)+" estimated":"",h.missing?h.missing+" min missing":"",h.cost!=null?eur(h.cost):""].filter(Boolean).join(" · ")
+       return `<span class="hour ${h.missing?"gap":""} ${current?"now-hour":""}" tabindex="0" role="img" aria-label="${name} ${title}" title="${title}"><i style="height:${100*h.actual/scale}%"></i><i style="height:${100*h.forecast/scale}%"></i></span>`
+     }).join("")
+     const ticks=[6,12,18].map(hr=>`<small style="left:${100*labels.indexOf(String(hr).padStart(2,"0")+":00")/hours.length}%">${String(hr).padStart(2,"0")}:00</small>`).join("")
+     return `<section class="home-day" aria-label="${name} electricity">
+       <div class="row"><h3>${name} <small>${this.when(first,true,false)}</small></h3><small>Estimated cost</small></div>
+       <div class="row day-total"><strong>${energy(day.projected)}</strong>${day.projected_cost!=null?`<strong class="orange">${eur(day.projected_cost)}</strong>`:`<small>${day.missing_minutes?"Incomplete data":"Waiting for prices"}</small>`}</div>
+       <div class="load-chart">
+        <div class="load-scale"><small>${scale}</small><small>${scale/2}</small><small>0</small></div>
+        <div class="hourly">${bars}</div>
+        <div class="load-axis"><small>00:00</small>${ticks}<small>24:00</small></div>
+       </div>
+       <div class="row energy-key">${index?"":`<small class="mint">■ Recorded ${energy(day.used)}</small>`}<small class="orange">▧ Estimated ${energy(day.estimated)}</small></div>
+       <p class="inspect" aria-live="polite">${peak&&day.projected!=null?"Peak · "+time(peak,hours.indexOf(peak))+" · "+energy(peak.actual+peak.forecast)+(peak.cost!=null?" · "+eur(peak.cost):""):"Incomplete meter history"}</p>
+       ${day.missing_minutes?`<p>${day.missing_minutes} min without enough data for a full estimate.</p>`:""}
+     </section>`
+   }
+   return `<section class="box power"><div class="row home-title"><h3>Home electricity</h3><span><small>Now</small> ${num(el.watts==null?null:el.watts/1000,2," kW")}</span></div>
+     <div class="day-grid">${days.map(dayBlock).join("")}</div>
+     <details class="load-help"><summary>How the estimate works</summary>
+     <p>Bars show hourly household use in kWh, including heating. Solid bars show meter readings. Stripes estimate future use and gaps from the median for that hour over the previous seven days. The two days use the same scale.</p>
+     <p>Costs use the selected zone’s 15-minute prices and variable fees. A daily cost appears once every interval has a price. Select a bar for its energy and cost.</p>
+     ${el.gap_minutes?`<p>Today’s meter history is missing ${el.gap_minutes} min.</p>`:""}</details></section>`
+ }
+ zonePlan(d,z){
    const now=this.r.now
-   const maxHour=el.hours.filter(h=>!h.missing).sort((a,b)=>b.actual+b.forecast-a.actual-a.forecast)[0]
-   const powerMax=Math.max(.01,...el.hours.map(h=>h.actual+h.forecast))
    const clock=t=>this.when(t,false)
    const energy=v=>num(v,1," kWh")
-   const hours=el.hours.map(h=>{
-     const title=clock(h.at)+(h.at<now?" · "+energy(h.actual)+" recorded":"")+(h.forecast?" · "+energy(h.forecast)+" estimated":"")+(h.missing?" · incomplete":"")
-     return `<span class="hour ${h.missing?"gap":""}" tabindex="0" aria-label="${title}" title="${title}"><i style="height:${100*h.actual/powerMax}%"></i><i style="height:${100*h.forecast/powerMax}%"></i></span>`
-   }).join("")
-   const axis=slots=>`<div class="row axis">${[0,.25,.5,.75].map(x=>`<small>${clock(slots[Math.round(x*slots.length)].at)}</small>`).join("")}<small>24:00</small></div>`
    const plan=d.schedule||[]
    const base=z.settings.base
    const target=p=>p.phase==="Coast"?"Off":num(p.target,1,"°C")
    const type=p=>p.phase==="Coast"?"pause":p.target>base?"up":p.target<base?"down":"flat"
    const duration=plan.length/4
    const heading=!this.r.enabled?"Preview":z.resuming?"Resuming":z.armed?"Automatic":d.status==="learning"?"Learning":"Advisory"
-   const summary=`<div class="row"><h3>Heating forecast · ${html(z.name)}</h3><span class="tag">${heading}</span></div>`
+   const summary=`<div class="row"><h3>Thermostat plan</h3><span class="tag">${heading}</span></div>`
    const forecast=()=>{
      if(!plan.length){
        const observed=d.observed_target
@@ -315,17 +357,6 @@ class HeatShiftPanel extends HTMLElement{
        return `<p>${waiting}</p>${Number.isFinite(observed)?`<div class="row plan-title"><small>Thermostat target</small><b>${num(observed,1,"°C")}</b></div>`:""}`
      }
      const start=plan[0].at,end=plan.at(-1).at+900
-     const values=plan.map(p=>p.price).filter(Number.isFinite)
-     const high=Math.max(0,...values),low=Math.min(0,...values),range=high-low||1
-     const bars=plan.map(p=>{
-       const title=this.when(p.at)+" · "+num(p.price,2," c/kWh")+" · "+target(p)
-       const pos=Number.isFinite(p.price)?`bottom:${100*(Math.min(0,p.price)-low)/range}%;height:${Math.max(2,100*Math.abs(p.price)/range)}%`:"height:100%"
-       return `<i title="${title}" class="${p.price==null?"gap":type(p)} ${now>=p.at&&now<p.at+900?"here":""}" style="${pos}"></i>`
-     }).join("")
-     const ticks=[0,.25,.5,.75,1].map(f=>{
-       const at=start+Math.round(plan.length*f)*900
-       return `<small>${clock(at)}<br>${this.when(at,true,false)}</small>`
-     }).join("")
      const changes=[]
      for(const p of plan){
        if(type(p)==="flat")continue
@@ -340,23 +371,16 @@ class HeatShiftPanel extends HTMLElement{
        const stop=same?clock(p.end):clock(p.end)==="00:00"&&p.end-p.at<=86400?"24:00":this.when(p.end)
        return `<div class="period ${active?"current":""}"><span class="${type(p)}">${label}</span><span>${this.when(p.at,true,false)} <span>${clock(p.at)} – ${stop}</span></span><b>${target(p)}</b></div>`
      }
-     return `<div class="consumption"><div><small>Forecast</small><strong>${duration} h</strong></div><div><small>Heating</small><strong>${energy(d.energy)}</strong></div><div><small>Est. cost</small><strong class="orange">${relayCost(d.cost)}</strong></div></div>
-       <div class="row"><small>Price · 15 min</small><small>${values.length?num(Math.min(...values))+" – "+num(Math.max(...values),1," c/kWh"):""}</small></div>
-       <div class="price-strip ${plan.length>100?"dense":""}" role="img" aria-label="Electricity prices from ${this.when(start)} to ${this.when(end)}. Colored bars show planned target changes.">${bars}</div><div class="row axis">${ticks}</div>
-       <div class="row plan-title"><small>${z.kind==="floor"?"Floor":"Room"} target</small><small>Usual ${num(base,1,"°C")}</small></div>
-       ${changes.length?changes.slice(0,3).map(period).join(""):`<p>Maintain ${target(plan[0])} throughout the forecast.</p>`}
+     const drying=plan.filter(p=>p.drying)
+     const first=plan[0]
+     const held=first.drying?`<p>Drying at the usual target while the source is warm. Rechecked every five minutes. The current plan reserves time through ${this.when(drying.at(-1).at+900)}.</p>`:""
+     return `<p>${duration} h · ${this.when(start)} – ${this.when(end)}${d.energy!=null?" · "+energy(d.energy)+" estimated":""}${d.cost!=null?" · "+eur(d.cost):""}</p>
+       <div class="row plan-title"><b>${z.kind==="floor"?"Floor":"Room"} target now · ${target(first)}</b><small>Usual ${num(base,1,"°C")}</small></div>
+       ${held}
+       ${changes.length?changes.slice(0,3).map(period).join(""):`<p>No target changes planned.${d.action==="small price spread"?" Prices are within your spread setting.":""}</p>`}
        ${changes.length>3?`<details><summary>${changes.length-3} more changes</summary>${changes.slice(3).map(period).join("")}</details>`:""}`
    }
-   return `<div class="day-grid">
-    <section class="box power"><div class="row"><h3>Home electricity</h3><span class="tag">Today</span></div>
-    <div class="consumption"><div><small>Projected total</small><strong class="orange">${energy(el.projected)}</strong></div><div><small>Recorded</small><strong>${energy(el.used)}</strong></div><div><small>Now</small><strong>${num(el.watts==null?null:el.watts/1000,2," kW")}</strong></div></div>
-    <div class="hourly">${hours}</div>${axis(el.hours)}
-    <div class="row"><small class="mint">■ Recorded</small><small class="orange">▧ Estimated · ${energy(el.estimated)}</small></div>
-    <p class="inspect" aria-live="polite">${maxHour?"Highest hour · "+clock(maxHour.at)+" · "+energy(maxHour.actual+maxHour.forecast):"Hourly electricity use · kWh"}</p>
-    ${el.projected_cost!=null?`<div class="row plan-title"><span>Estimated cost today</span><strong>${eur(el.projected_cost)}</strong></div><p>Uses this zone’s price feed and variable fees.</p>`:""}
-    <p>${el.projected==null?"Full-day estimate pending. Check Main power and Recorder statistics. Hatched gaps are unknown.":"Includes heating and other loads. Estimates use the median for each local hour over the previous seven days."}${el.gap_minutes?" "+el.gap_minutes+" minutes missing from today’s readings.":""}</p>
-    </section>
-    <section class="box timing">${summary}${forecast()}</section></div>`
+   return `<section class="box timing">${summary}${forecast()}</section>`
  }
  sourceSettings(){
    const sources=this.r.sources
@@ -503,13 +527,20 @@ class HeatShiftPanel extends HTMLElement{
         <p>For comparison only. Heating decisions are unchanged.</p></section></div></details>`:""}
     </section>`
  }
+ forecastAccuracy(){
+  const c=this.r.forecast_check
+  if(!c)return ""
+  const error=c.count?`2 h mean absolute error · ${num(c.probe,2,"°C")} probe${c.air!=null?" · "+num(c.air,2,"°C")+" air":""} (${c.count} checks)`:"Waiting for paired two-hour forecasts and readings."
+  const energy=c.matched_minutes?`<p>First-quarter forecasts totalled ${num(c.predicted,2," kWh")}. Relay runtime indicates ${num(c.observed,2," kWh")} over the same ${num(c.matched_minutes/60,2," h")} of automatic operation.</p>`:""
+  return `<details class="load-help"><summary>Forecast checks · last 24 h</summary><p>${error}</p>${energy}<p>Power estimate · ${this.zone.data.weather_duty?"includes a validated outdoor temperature adjustment":"no separate weather adjustment"}. Relay estimates use the configured circuit power.</p></details>`
+ }
  observed(o){
   if(!o?.minutes)return ""
-  const gap=v=>Math.abs(v)<.00005?"level":relayCost(Math.abs(v))+(v>0?" saved":" extra")
+  const gap=v=>Math.abs(v)<.00005?"level":relayCost(Math.abs(v))+(v>0?" below model":" above model")
   return `<div class="box relays"><div class="row"><h3>Controlled heating</h3><span class="tag">${num(o.minutes/60,2," h matched")}</span></div>
     <p class="row"><b>HeatShift · relay estimate</b><strong class="orange">${relayCost(o.actual)}</strong></p>
     <p class="row"><span>Usual target · ${relayCost(o.static)}</span><span class="${o.vs_static>=0?"mint":"orange"}">${gap(o.vs_static)}</span></p>
-    <p>The estimate uses the same fully tracked, automatically controlled quarters. Manual and learning intervals are excluded.</p></div>`
+    <p>The difference includes model error. It compares relay runtime with the usual target simulation over the same fully tracked automatic intervals.</p></div>`
  }
  render(){
   this.relayOpen=this.root.querySelector("#relay-info")?.open??this.relayOpen
@@ -523,7 +554,7 @@ class HeatShiftPanel extends HTMLElement{
   if(!z&&zones.length){this.root.innerHTML=header+`<p>Restart Home Assistant to finish updating HeatShift, then refresh this page.</p></main>`;return}
   if(!z){this.root.innerHTML=header+`<h2>Connect a thermostat</h2><p class="notice">Add a zone to start learning from local history.</p><a href="${add}">Add zone</a></main>`;return}
   const d=this.r.preview||z.data,s=z.settings,c=z.cal
-  header+=this.dayCards(d,z)+this.relayTable(z)
+  header+=this.homeElectricity()+this.relayTable(z)
   const reporting=zones.filter(item=>item.data.cost_today!=null)
   const total=reporting.length?reporting.reduce((sum,item)=>sum+item.data.cost_today,0):null
   const headroom=reporting.length?Math.min(...reporting.map(item=>item.data.coverage_today??0)):0
@@ -554,11 +585,12 @@ class HeatShiftPanel extends HTMLElement{
     ${d.external_peak_rise!=null?`<p>Median peak rise within an hour after switch-off · ${num(d.external_peak_rise,2,"°C")} across ${d.external_stops} sessions with a steady target. Other heat gains can contribute.</p>`:""}
     <p>${d.external_delta!=null?"Median difference from forecast in the first eligible hour · "+(Math.abs(d.external_delta)<0.005?"under 0.01°C":(d.external_delta>0?"+":"")+num(d.external_delta,2,"°C"))+". Other heat gains can contribute.":"A validated model and three sessions with a stable target are needed for a one-hour estimate."}</p></details>`:""}
     <div id="notice" role="status" class="mint"></div>
+    ${this.zonePlan(d,z)}
     <nav><div class="tabs">${tab("past",!f,"History")}${tab("future",!!f,"Forecast")}</div>${f?`<p>${span}</p>`:`<div class="tabs">${[1,7,30].map(day=>tab("days-"+day,this.days===day,day===1?"24 h":day+" days")).join("")}</div>`}</nav>
     ${x.energy==null?`<div class="metrics">${tile("Usual target",num(s.base,1,"°C"),z.kind==="floor"?"Floor":"Room")}${tile(f?"In 2 hours":"Current probe",num(f?rows[7]?.probe:d.probe,1,"°C"),f?"Temperature forecast":"Thermostat")}${tile("Outside range",num(minutes,0," min"),f?"Forecast":num(x.observed/60,1," h observed"))}</div><p class="notice">${d.power_method==="Uncalibrated"?"Zone kWh and cost need a circuit meter or a calibrated power estimate. The home graph uses the main meter.":"No zone power data for this interval."}</p>`:`<div class="metrics">${tile(f?"Forecast cost":"Estimated cost",eur(x.cost),money,"orange")}${tile("Electricity",num(x.energy,2," kWh"),html(d.power_method||"No data"))}${f?tile(diff<0?"Extra cost":"Potential saving",eur(diff==null?null:Math.abs(diff)),"vs usual target",diff>0?"mint":""):tile("Outside range",num(minutes,0," min"),num(x.observed/60,1," h observed"))}</div>`}
     <div class="box chart"><div class="tools"><h3>${f?"Planned heating":"Recorded history"}</h3><select id="metric" aria-label="Graph metric">${Object.entries(labels).filter(([v])=>v!=="plan_cost"||!f).map(([v,n])=>`<option value="${v}" ${v===this.metric?"selected":""}>${n}</option>`).join("")}</select></div>
     <p class="notice">${f?`15 min intervals · ${num(minutes,0," min")} outside range`:span+(this.r.recorder_history?" · Includes Recorder history":"")}</p>
-    <div id="plot"></div><div class="detail" id="detail"></div></div>
+    <div id="plot"></div><div class="detail" id="detail"></div>${f&&rows.length?this.forecastAccuracy():""}</div>
     ${!f?this.observed(h.observed):""}
     <div class="box compare"><div class="row"><h3>Cost comparison</h3><span class="tag">${f?"Forecast":num(comp.comparison_minutes/60,1," h matched")}</span></div>
     ${planned!=null?`<div style="display:grid;grid-template-columns:1fr auto auto;gap:8px 14px;align-items:center;margin:14px 0;font-size:13px;font-variant-numeric:tabular-nums">
@@ -620,7 +652,7 @@ class HeatShiftPanel extends HTMLElement{
     <div class="row"><a href="${manage}">Thermostats ↗</a><button type="submit" class="primary" ${z.armed||z.resuming?"disabled":""}>Save changes</button></div></form></dialog></main>`
   this.setupHeat(z)
   for(const bar of this.root.querySelectorAll(".hour")){
-    bar.onfocus=bar.onpointerenter=bar.onclick=()=>this.root.querySelector(".inspect").textContent=bar.title
+    bar.onfocus=bar.onpointerenter=bar.onclick=()=>bar.closest(".home-day").querySelector(".inspect").textContent=bar.title
   }
   this.chart()
  }
@@ -642,6 +674,8 @@ class HeatShiftPanel extends HTMLElement{
   const y=v=>12+(hi-v)*(h-12)/(hi-lo),x=i=>left+dx*(i+.5)
   const coast=p=>p.phase==="Coast"||p.pause_minutes>0
   let svg=r.map((p,i)=>coast(p)?`<rect x="${left+i*dx}" y="7" width="${dx}" height="${h-7}" fill="#bfc9ff" opacity=".14"/><rect x="${left+i*dx}" y="5" width="${dx}" height="3" fill="#bfc9ff"/>`:"").join("")
+  const extended=this.future&&temp&&r.length>8
+  if(extended)svg+=`<rect x="${left+8*dx}" y="12" width="${(r.length-8)*dx}" height="${h-12}" fill="#bfc9ff" opacity=".055"/>`
   for(let i=0;i<5;i++){
     const v=lo+(hi-lo)*i/4
     svg+=`<path stroke="#33373e" d="M${left} ${y(v)}H${right}"/><text x="${left-7}" y="${y(v)+4}" text-anchor="end">${num(v,hi-lo<.1?3:hi-lo<1?2:1)}</text>`
@@ -661,7 +695,8 @@ class HeatShiftPanel extends HTMLElement{
     if(!temp&&!j){
      svg+=`<rect x="${x(i)-dx*.4}" y="${Math.min(y(v),y(0))}" width="${dx*.8}" height="${Math.max(1,Math.abs(y(v)-y(0)))}" fill="${v<0?colors[1]:colors[0]}"/>`
     }else{
-     line+=`${gap?"M":"L"}${x(i)} ${y(v)} `
+     if(this.future&&key==="target")line+=`${gap?"M"+(left+i*dx)+" ":"V"}${y(v)}H${left+(i+1)*dx} `
+     else line+=`${gap?"M":"L"}${this.future?left+(i+1)*dx:x(i)} ${y(v)} `
      gap=false
     }
    })
@@ -683,8 +718,9 @@ class HeatShiftPanel extends HTMLElement{
    })
   }
   const gaps=!this.future&&r.some(p=>p[k]==null)
-  const legend=temp?["Probe","Target","Room air"]:compare?["HeatShift","Static"]:[]
-  box.innerHTML=`<svg tabindex="0" role="slider" aria-label="${labels[k]}" aria-valuemin="1" aria-valuemax="${r.length}" viewBox="0 0 ${w} ${h+38}">${svg}<path id="cursor" stroke="#f4f4f4" stroke-width="1.5"/></svg>${tracked?`<p><span class="mint">━ Heating</span> · Grey idle · Blank unknown${this.step>900?" · Share per interval":""}</p>`:""}${r.some(coast)?'<p style="color:#bfc9ff;padding-bottom:8px">━ '+(this.future?"Coast · heating off":"Pause recorded in interval")+"</p>":""}${gaps?'<p style="padding-bottom:8px">Shaded intervals have no readings.</p>':""}${legend.length?`<div class="pair" style="padding-bottom:10px;font-size:13px">${legend.map((name,j)=>r.some(p=>p[series[j]]!=null)?`<span style="color:${colors[j]}">━ ${name}</span>`:"").join("")}</div>`:""}`
+  const legend=temp?(this.future?[this.zone.kind==="floor"?"Est. floor":"Est. probe","Setpoint","Est. air"]:["Probe","Target","Room air"]):compare?["HeatShift","Static"]:[]
+  box.innerHTML=`<svg tabindex="0" role="slider" aria-label="${labels[k]}" aria-valuemin="1" aria-valuemax="${r.length}" viewBox="0 0 ${w} ${h+38}">${svg}<path id="cursor" stroke="#f4f4f4" stroke-width="1.5"/></svg>${tracked?`<p><span class="mint">━ Heating</span> · Grey idle · Blank unknown${this.step>900?" · Share per interval":""}</p>`:""}${r.some(coast)?'<p style="color:#bfc9ff;padding-bottom:8px">━ '+(this.future?"Coast · heating off":"Pause recorded in interval")+"</p>":""}${gaps?'<p style="padding-bottom:8px">Shaded intervals have no readings.</p>':""}${legend.length?`<div class="pair" style="padding-bottom:10px;font-size:13px;flex-wrap:wrap">${legend.map((name,j)=>r.some(p=>p[series[j]]!=null)?`<span style="color:${colors[j]}">━ ${name}</span>`:"").join("")}</div>`:""}`
+  if(extended)box.insertAdjacentHTML("beforeend",'<p class="notice">Shading marks projections beyond 2 h. Lines show estimated temperatures under the plan. Individual relay cycles can vary.</p>')
   let index
   const chart=box.querySelector("svg")
   const show=i=>{
@@ -692,7 +728,7 @@ class HeatShiftPanel extends HTMLElement{
    const p=r[index]
    box.querySelector("#cursor").setAttribute("d",`M${x(index)} 8V${h}`)
    detail.innerHTML=`<b class="date">${this.when(p.at)} – ${this.when(p.at+this.step,false)}</b>`+
-    [...(tracked?[["Heating",num(p.runtime,1," min")],["Tracked",num(p.tracked,0," min")]]:[]),["Cost",num(p.cost,3," €")],["Energy",num(p.energy,3," kWh")],["Price",num(p.price,2," c/kWh")],["Probe",num(p.probe,1,"°")],["Target",p.phase==="Coast"?"Off":num(p.target,1,"°")],...(p.phase?[["Plan",html(p.phase)]]:p.pause_minutes?[["Paused",num(p.pause_minutes,0," min")]]:[]),...(p.air!=null?[["Air",num(p.air,1,"°")]]:[]),["Outside",num(p.outside,0," min")],...(p.room_min!=null?[["Room limits",num(p.room_min)+"–"+num(p.room_max)+"°C"]]:[]),...(compare?[["Static",num(p.static_cost,3," €")],["HeatShift",num(p.plan_cost,3," €")]]:[])].map(([key,v])=>`<span>${key} <b>${v}</b></span>`).join("")
+    [...(tracked?[["Heating",num(p.runtime,1," min")],["Tracked",num(p.tracked,0," min")]]:[]),["Cost",num(p.cost,3," €")],["Energy",num(p.energy,3," kWh")],["Price",num(p.price,2," c/kWh")],["Probe",num(p.probe,1,"°")],["Target",p.phase==="Coast"?"Off":num(p.target,1,"°")],...(p.phase?[["Plan",html(p.phase)]]:p.pause_minutes?[["Paused",num(p.pause_minutes,0," min")]]:[]),...(p.air!=null?[["Air",num(p.air,1,"°")]]:[]),["Outside limits",num(p.outside,0," min")],...(p.room_min!=null?[["Room limits",num(p.room_min)+"–"+num(p.room_max)+"°C"]]:[]),...(compare?[["Static",num(p.static_cost,3," €")],["HeatShift",num(p.plan_cost,3," €")]]:[])].map(([key,v])=>`<span>${key} <b>${v}</b></span>`).join("")
    chart.setAttribute("aria-valuenow",index+1)
    chart.setAttribute("aria-valuetext",detail.innerText)
   }

@@ -96,7 +96,7 @@ def optimize(m, initial, slots, p, previous, hold):
     def tail(s):
         energy = 0.0
         for _ in range(16):
-            energy += m.effort(s, p.base) * m.kw / 4
+            energy += m.effort(s, p.base, last.outside) * m.kw / 4
             s = m.advance(s, p.base, last.outside, last.sun)
         return energy, s
 
@@ -197,7 +197,7 @@ def optimize(m, initial, slots, p, previous, hold):
                     v = breach + violation**2
                     cost = (
                         score
-                        + x.price * m.kw * m.effort(s, target) / 4
+                        + x.price * m.kw * m.effort(s, target, x.outside) / 4
                         + 0.015 * (t - p.ideal) ** 2
                         + 0.02 * abs(prior - target)
                     )

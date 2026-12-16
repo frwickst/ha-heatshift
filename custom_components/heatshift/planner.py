@@ -237,7 +237,7 @@ def simulate(m, initial, slots, targets):
     effort = cost = 0.0
     states = []
     for slot, target in zip(slots, targets, strict=True):
-        u = m.effort(s, target) * 0.25
+        u = m.effort(s, target, slot.outside) * 0.25
         effort += u
         cost += slot.price * u
         s = m.advance(s, target, slot.outside, slot.sun)
@@ -319,7 +319,7 @@ def plan(
                 state = m.advance(s, action, slot.outside, slot.sun)
                 penalty = discomfort(state, p)
                 # Value every predicted interval at its actual tariff, including negatives.
-                energy = m.effort(s, action) * 0.25
+                energy = m.effort(s, action, slot.outside) * 0.25
                 relative = slot.price
                 cost = (
                     score
@@ -352,23 +352,42 @@ def plan(
             * (m.kw or 1.0)
         )
 
-    path = min(beam, key=terminal)[4]
+    ranked = sorted(beam, key=terminal)
+    path = ranked[0][4]
     states, u, cost = simulate(m, initial, slots, path)
-    # Avoid recommendations that increase estimated cost without a comfort benefit.
-    worse = any(
-        discomfort(a, p) > discomfort(b, p) + 0.01 for a, b in zip(states, baseline, strict=True)
-    )
-    cold_end = states[-1].probe < baseline[-1].probe - 0.15 or (
-        baseline[-1].air is not None and states[-1].air < baseline[-1].air - 0.1
-    )
+
+    def rejected(prediction, cents):
+        worse = any(
+            discomfort(a, p) > discomfort(b, p) + 0.01
+            for a, b in zip(prediction, baseline, strict=True)
+        )
+        cold_end = prediction[-1].probe < baseline[-1].probe - 0.15 or (
+            baseline[-1].air is not None and prediction[-1].air < baseline[-1].air - 0.1
+        )
+        return (cents - base_cost) * (m.kw or 1) >= -0.02 or worse or cold_end
+
     if (
-        ((cost - base_cost) * (m.kw or 1) >= -0.02 or worse or cold_end)
-        and not slots[0].guarded
+        not slots[0].guarded
         and not hold
         and not discomfort(initial, p)
+        and rejected(states, cost)
         and sum(discomfort(s, p) for s in states) + 0.05 >= sum(discomfort(s, p) for s in baseline)
     ):
         path, states, u, cost = bases, baseline, base_u, base_cost
+        # Search shorter price windows if a cheap but unrecovered finish
+        # crowded out paths that pay back the heat before the horizon ends.
+        if varying and m.kw and not any(x.guarded for x in slots):
+            best = 0.0
+            for candidate in recovery_paths(ranked, slots, bases, p, mode):
+                prediction, effort, cents = simulate(m, initial, slots, candidate)
+                if rejected(prediction, cents):
+                    continue
+                moves = sum(abs(a - b) for a, b in zip((p.base,) + candidate, candidate))
+                gain = strength * (base_cost - cents) * m.kw - 0.055 * moves
+                gain -= 0.014 * sum((a - b) ** 2 for a, b in zip(candidate, bases, strict=True))
+                if gain > best:
+                    best = gain
+                    path, states, u, cost = candidate, prediction, effort, cents
     target = path[0]
     reason = (
         "comfort limit"
@@ -401,3 +420,53 @@ def plan(
             break
         s = m.advance(s, p.low, slot.outside, slot.sun)
     return Decision(target, reason, path, states, u, base_u, cost, base_cost, coast)
+
+
+def recovery_paths(ranked, slots, bases, p, mode):
+    """Retry finalists, then a short reduction through a peak with optional preheat."""
+    for node in ranked[1:]:
+        yield node[4]
+    if mode == "away" or any(b != p.base for b in bases):
+        return
+    n = len(slots)
+    rates = [x.price for x in slots]
+    average = sum(rates) / n
+    minimum = p.minimum
+
+    # Reserve at least an hour of normal operation after the reduction.
+    # Check every legal start, then simulate the best windows at each length.
+    def free(i, j):
+        return all(not (x.external or x.drying or x.away or x.setback) for x in slots[i:j])
+
+    for length in sorted({minimum, max(minimum, 8), max(minimum, 16), max(minimum, 24)}):
+        eligible = []
+        for i in range(n - length - 3):
+            j = i + length
+            price = sum(rates[i:j]) / length
+            if price <= average or not free(i, j):
+                continue
+            if price - min(rates[j : j + 24]) < p.spread * 0.2:
+                continue
+            eligible.append((price, i))
+        if not eligible:
+            continue
+        peak, start = max(eligible)
+        end = start + length
+        for low in (x for x in p.targets(p.base) if x < p.base):
+            path = bases[:start] + (low,) * length + bases[end:]
+            yield path
+            for duration in sorted({minimum, max(minimum, 8)}):
+                possible = []
+                for i in range(max(0, start - duration - 48), start - duration + 1):
+                    j = i + duration
+                    if 0 < start - j < minimum or not free(i, j):
+                        continue
+                    if p.no_late_boost and any(x.hour == 23 for x in slots[i:j]):
+                        continue
+                    price = sum(rates[i:j]) / duration
+                    if peak - price >= p.spread:
+                        possible.append((price, i))
+                if possible:
+                    _, i = min(possible)
+                    for high in (x for x in p.targets(p.base) if x > p.base):
+                        yield path[:i] + (high,) * duration + path[i + duration :]

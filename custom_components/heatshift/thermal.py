@@ -123,9 +123,12 @@ class Model:
             air = s.air + air_change
         return State(s.probe + change, air, change, air_change)
 
-    def effort(self, s, target):
+    def effort(self, s, target, outside=None):
         if self.duty:
-            return limit(self.scale * dot(self.duty, duty_features(s, target)), 0.0, 1.0)
+            features = duty_features(s, target)
+            if len(self.duty) == 5:
+                features += (heat_loss(s, outside),)
+            return limit(self.scale * dot(self.duty, features), 0.0, 1.0)
         return limit(0.2 + 0.3 * (target - s.probe), 0.0, 1.0)
 
 
@@ -138,6 +141,31 @@ def examples(samples):
         yield initial(b, a), b, c
 
 
+def heat_loss(state, outside):
+    return limit((state.probe - outside - 22) / 10, -2, 3) if outside is not None else 0.0
+
+
+def fit_duty(rows):
+    """Only add a weather coefficient if it improves held-out duty estimates."""
+    limits = [(0, 1, 1), (0, 1, 2), (0, 1, 2), (-0.5, 0, 2)]
+
+    def train(sample, weather):
+        if weather:
+            return regression(sample, limits + [(0, 0.25, 4)])
+        return regression([(x[:4], y) for x, y in sample], limits)
+
+    if len(rows) >= 192:
+        split = 3 * len(rows) // 4
+
+        def error(weather):
+            coeff = train(rows[:split], weather)
+            return mean(abs(limit(dot(coeff, x[: len(coeff)]), 0, 1) - y) for x, y in rows[split:])
+
+        if error(True) < error(False) * 0.97:
+            return train(rows, True)
+    return train(rows, False)
+
+
 def fit(samples, rated_w=0):
     probe, room, measured, requested = [], [], [], []
     for s, b, c in examples(samples):
@@ -145,9 +173,14 @@ def fit(samples, rated_w=0):
         if b.air is not None and c.air is not None and abs(c.air - b.air) < 1.0:
             room.append((room_features(s, b.outside, b.sun), c.air - b.air))
         if b.watts is not None and rated_w > 0:
-            measured.append((duty_features(s, b.target), limit(b.watts / rated_w, 0, 1)))
+            measured.append(
+                (
+                    duty_features(s, b.target) + (heat_loss(s, b.outside),),
+                    limit(b.watts / rated_w, 0, 1),
+                )
+            )
         if b.demand is not None:
-            requested.append((duty_features(s, b.target), b.demand))
+            requested.append((duty_features(s, b.target) + (heat_loss(s, b.outside),), b.demand))
     if len(probe) < 96:
         return None
     p = regression(
@@ -163,7 +196,7 @@ def fit(samples, rated_w=0):
     source = "proxy"
     for rows, label in ((measured, "meter"), (requested, "demand")):
         if len(rows) >= 96 and max(x[1] for x in rows) - min(x[1] for x in rows) > 0.03:
-            d = regression(rows, [(0, 1, 1), (0, 1, 2), (0, 1, 2), (-0.5, 0, 2)])
+            d = fit_duty(rows)
             source = label
             break
     return Model(p, r, d, source, len(probe))

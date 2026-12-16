@@ -673,6 +673,7 @@ class Zone(DataUpdateCoordinator):
             "air_error": v.air_mae,
             "persistence": v.persistence,
             "validation_count": v.count,
+            "weather_duty": bool(model and model.duty and len(model.duty) == 5),
             "model_samples": self.model.count if self.model else 0,
             "energy_source": self.model.source if self.model else "unavailable",
             "price": obs.price,

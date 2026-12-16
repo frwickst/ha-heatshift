@@ -34,29 +34,39 @@ def price_days(quotes, now, tz):
 
 def load_profile(readings, now, tz, quotes=None):
     """Use completed 5-minute means and prior days at the same local time, once each."""
-    start, end, _ = boundaries(now, tz)
+    start, end, stop = boundaries(now, tz)
+    first_day = datetime.fromtimestamp(start, tz).date() - timedelta(days=7)
     past = defaultdict(list)
     prices = quotes or {}
-    cost = 0.0
-    complete = True
     for t, watts in readings.items():
         if t < start:
             local = datetime.fromtimestamp(t, tz)
-            past[(local.date(), local.hour, local.fold)].append(max(0, watts))
+            if local.date() >= first_day:
+                past[(local.date(), local.hour, local.fold)].append(max(0, watts))
     hourly = defaultdict(list)
     for (_, hour, _), values in past.items():
         if len(values) >= 10:
             hourly[hour].append(mean(values))
     typical = {hour: median(values) for hour, values in hourly.items()}
+    today = _day(readings, now, tz, prices, typical, start, end)
+    today["tomorrow"] = _day(readings, now, tz, prices, typical, end, stop)
+    return today
+
+
+def _day(readings, now, tz, prices, typical, start, end):
+    """Bill each five-minute block at its published quarter price."""
     bars = []
     known = predicted = missing = 0
     for t in range(start, end, 300):
         if not (t - start) % 3600:
-            bars.append(dict(at=t, actual=0.0, forecast=0.0, missing=0))
+            bars.append(
+                dict(at=t, actual=0.0, forecast=0.0, missing=0, cost=0.0, recorded_minutes=0)
+            )
         slot = bars[-1]
-        if t < now and t in readings:
+        if t + 300 <= now and t in readings:
             watts = max(0, readings[t])
             slot["actual"] += watts / 12000
+            slot["recorded_minutes"] += 5
             known += 1
         elif (estimate := typical.get(datetime.fromtimestamp(t, tz).hour)) is not None:
             watts = estimate
@@ -64,24 +74,27 @@ def load_profile(readings, now, tz, quotes=None):
             predicted += 1
         else:
             slot["missing"] += 5
+            slot["cost"] = None
             missing += 1
             continue
         price = prices.get(t // STEP * STEP)
         if price is None:
-            complete = False
-        else:
-            cost += watts / 12000 * price / 100
+            slot["cost"] = None
+        elif slot["cost"] is not None:
+            slot["cost"] += watts / 12000 * price / 100
     used = sum(b["actual"] for b in bars)
     estimate = sum(b["forecast"] for b in bars)
     return dict(
         hours=bars,
-        projected_cost=cost if complete and not missing else None,
+        projected_cost=sum(b["cost"] for b in bars)
+        if all(b["cost"] is not None for b in bars)
+        else None,
         used=used if known else None,
         projected=used + estimate if not missing else None,
         estimated=estimate if predicted else None,
         measured_minutes=known * 5,
         missing_minutes=missing * 5,
-        gap_minutes=(now - start) // 60 - known * 5,
+        gap_minutes=max(0, min(now, end) - start) // 300 * 5 - known * 5,
     )
 
 
@@ -91,7 +104,7 @@ def power_means(hass, entity, now, zone):
     start = boundaries(now, zone)[0]
     rows = statistics_during_period(
         hass,
-        datetime.fromtimestamp(start - 7 * 86400, UTC),
+        (datetime.fromtimestamp(start, zone) - timedelta(days=7)).astimezone(UTC),
         datetime.fromtimestamp(now, UTC),
         {entity},
         "5minute",

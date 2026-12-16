@@ -8,7 +8,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from . import external, relay
-from .comparison import recorded, totals
+from .comparison import forecast_check, recorded, totals
 from .const import DOMAIN
 from .dashboard import dashboard
 from .energy import interval, rating, summary
@@ -125,6 +125,7 @@ async def overview(hass, connection, msg):
         p = Policy(**{k: z.cfg[k] for k in Policy.__dataclass_fields__ if k in z.cfg})
         view, rows = await dashboard(hass, shared, z, now, days, result["enabled"])
         result.update(view)
+        result["forecast_check"] = await z.work(forecast_check, z.db, now)
         ledger = await z.work(z.db.relay_ledger, now - 86400 * days, now)
         result["history"] = await z.work(
             history, rows, now - 86400 * days, now, rating(z.cfg, z.calibration), p, ledger
@@ -291,6 +292,6 @@ async def setup_panel(hass):
         "heatshift-panel",
         sidebar_title="HeatShift",
         sidebar_icon="mdi:heating-coil",
-        module_url="/heatshift-assets/heating-panel.js?v=1.13.0",
+        module_url="/heatshift-assets/heating-panel.js?v=1.14.0",
         require_admin=True,
     )

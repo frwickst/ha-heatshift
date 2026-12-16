@@ -110,7 +110,11 @@ def run(folder):
         assert toggle.get_attribute("aria-checked") == "false"
         page.locator("#plot svg").wait_for()
         assert not page.locator(".sources").count()
-        assert page.locator(".hour").count() >= 23
+        assert page.locator(".home-day").count() == 2
+        assert page.locator(".hour").count() >= 47
+        tomorrow = page.locator(".home-day").last
+        tomorrow.locator(".hour").first.click()
+        assert "00:00" in tomorrow.locator(".inspect").inner_text()
         page.evaluate("""() => {
             const panel=document.querySelector("heatshift-panel")
             const z=panel.zone
@@ -129,10 +133,10 @@ def run(folder):
                 target:base+(i<4?1:i>=100&&i<109?-0.5:0),phase:i===150?"Coast":"Maintain"}))}
             panel.render()
         }""")
-        assert page.locator(".price-strip i").count() == 192
-        assert page.locator(".price-strip .up").count() == 4
-        assert page.locator(".price-strip .down").count() == 9
-        assert page.locator(".price-strip .pause").count() == 1
+        assert not page.locator(".price-strip").count()
+        assert page.locator(".period .up").count() == 1
+        assert page.locator(".period .down").count() == 1
+        assert page.locator(".period .pause").count() == 1
         assert page.locator(".period").count() == 3
         assert "48 h" in page.locator(".timing").inner_text()
         assert page.locator(".timing").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
@@ -182,6 +186,9 @@ def run(folder):
             if width in (1440, 390):
                 page.screenshot(path=folder / f"settings-{width}.png")
             page.locator("[data-action=back]").click()
+            assert page.locator(".power").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+            if width in (1440, 390):
+                page.locator(".power").screenshot(path=folder / f"home-{width}.png")
             page.locator('[data-action="past"]').click()
             for days in [7, 30, 1]:
                 page.locator(f'[data-action="days-{days}"]').click()

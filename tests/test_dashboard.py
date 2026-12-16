@@ -40,6 +40,15 @@ def test_calendar_day_and_quarter_windows(date, hours):
     assert result["projected_cost"] == pytest.approx((hours + elapsed) * 0.05 - 0.08 * 8)
     assert result["missing_minutes"] == 0
     assert len(result["hours"]) == hours
+    tomorrow = result["tomorrow"]
+    assert tomorrow["used"] is None
+    assert tomorrow["projected"] == pytest.approx((stop - end) / 3600)
+    assert tomorrow["projected_cost"] is None
+    quotes[stop - 900] = 5
+    power[end] = 50000  # a future reading must never enter the estimate
+    quoted = load_profile(power, now, TZ, quotes)["tomorrow"]
+    assert quoted["projected_cost"] == pytest.approx(tomorrow["projected"] * 0.05)
+    assert quoted["measured_minutes"] == 0
     assert load_profile({}, now, TZ)["projected"] is None
     del power[start + 300]
     filled = load_profile(power, now, TZ)
@@ -66,7 +75,10 @@ async def test_off_dashboard_does_not_activate_train_or_write_zone():
         entry = await configure(hass, master_on=False, control=False)
         z = entry.runtime_data
         with (
-            patch("custom_components.heatshift.dashboard.backfill", return_value=synthetic(now//900*900)),
+            patch(
+                "custom_components.heatshift.dashboard.backfill",
+                return_value=synthetic(now // 900 * 900),
+            ),
             patch(
                 "custom_components.heatshift.dashboard.power_means",
                 return_value={ts: 1500 for ts in range(start - 2 * 86400, now, 300)},

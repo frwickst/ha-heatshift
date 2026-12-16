@@ -69,7 +69,7 @@ def assess(m, initial, slots, p, d, c, prior, cfg, hold=0):
         if room(free, p) <= d.floors[j] and "air_limit_in" not in meta:
             meta["air_limit_in"] = (j + 1) * 15
     meta["coast_energy"] = sum(
-        m.effort(d.states[j - 1] if j else initial, d.path[j]) * m.kw / 4
+        m.effort(d.states[j - 1] if j else initial, d.path[j], slots[j].outside) * m.kw / 4
         for j in range(len(available))
     )
     cap = min(c.horizon, int(cfg["pause_limit"] // 15))
@@ -90,7 +90,7 @@ def assess(m, initial, slots, p, d, c, prior, cfg, hold=0):
     # Keep a known-price recovery window after every pause.
     n = len(slots)
     original = [
-        m.effort(initial if i == 0 else d.states[i - 1], target) * m.kw / 4
+        m.effort(initial if i == 0 else d.states[i - 1], target, slots[i].outside) * m.kw / 4
         for i, target in enumerate(d.path)
     ]
     best = None
@@ -122,7 +122,7 @@ def assess(m, initial, slots, p, d, c, prior, cfg, hold=0):
                 for j in range(begin, i):
                     s = states[-1] if states else initial
                     path[j] = target
-                    energy.append(m.effort(s, target) * m.kw / 4)
+                    energy.append(m.effort(s, target, slots[j].outside) * m.kw / 4)
                     s = m.advance(s, target, slots[j].outside, slots[j].sun)
                     if not margin_ok(s, p, d.floors[j], d.ceilings[j], 0):
                         break
@@ -147,7 +147,7 @@ def assess(m, initial, slots, p, d, c, prior, cfg, hold=0):
                 s = trajectory[-1]
                 for j in range(end, n):
                     x = slots[j]
-                    kwh.append(m.effort(s, path[j]) * m.kw / 4)
+                    kwh.append(m.effort(s, path[j], x.outside) * m.kw / 4)
                     s = m.advance(s, path[j], x.outside, x.sun)
                     if not margin_ok(s, p, d.floors[j], d.ceilings[j], 0):
                         break
