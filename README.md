@@ -124,6 +124,17 @@ the hot threshold (default 35°C) above its usual idle temperature. Cooldown
 (default 60 minutes, rounded up to five minutes) starts after the source goes
 off and cools below the threshold. On/off indicators use cooldown alone.
 
+For a shower floor, enable **Hold usual target for drying** to skip price
+setbacks, night reductions and away reductions while the source is on, hot
+or cooling down. The thermostat keeps cycling at the usual target. HeatShift
+does not force the relay on. Temperature and power limits remain in effect.
+This option defaults to off and can be changed without resetting the model.
+
+For sources with an on/off signal, the panel also reports the median peak
+rise in the hour following switch-off. It requires three sessions with a
+steady target, at least 30 minutes on, a full hour off and continuous readings.
+The first five-minute sample after switch-off is the reference.
+
 HeatShift rechecks every five minutes and skips price-driven boosts and new
 timed pauses while the zone is affected. Comfort limits take priority. It
 keeps actual energy and cost history, but excludes affected intervals and

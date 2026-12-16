@@ -102,6 +102,7 @@ class Slot:
     setback: float = 0.0
     day_average: float | None = None
     external: bool = False
+    drying: bool = False
 
 
 def epoch(text):
@@ -220,6 +221,8 @@ def discomfort(s, p):
 
 
 def base_for(p, slot, mode):
+    if slot.drying:
+        return p.base
     if mode == "away" or slot.away or slot.setback:
         n = min(
             math.floor((p.base - p.low) / p.step + 1e-6),
@@ -285,6 +288,8 @@ def plan(
                 allowed = [base if p.no_late_boost and slot.hour == 23 else max(actions)]
             elif slot.guarded:
                 allowed = [min(actions)]
+            elif slot.drying:
+                allowed = [base]
             elif (
                 left > 0
                 and last in actions
@@ -370,6 +375,8 @@ def plan(
         if discomfort(initial, p)
         else "power limit"
         if slots[0].guarded
+        else "floor drying"
+        if slots[0].drying
         else "external heat"
         if slots[0].external and target == p.base
         else "away"

@@ -768,6 +768,7 @@ class Zone(DataUpdateCoordinator):
                     start != self.last_slot
                     or force
                     or (slots[0].external and obs.target > pol.base and decision.target <= pol.base)
+                    or (slots[0].drying and obs.target < pol.base and decision.target == pol.base)
                     or decision.reason in ("comfort limit", "power limit")
                 )
             ):

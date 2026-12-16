@@ -30,7 +30,12 @@ def run(folder):
     )
     for z in fixture["zones"]:
         z["settings"] = {**PREFERENCES, **z["settings"]}
-        z["external"] = dict(external_heat="climate.sauna", external_threshold=35, external_tail=60)
+        z["external"] = dict(
+            external_heat="climate.sauna",
+            external_threshold=35,
+            external_tail=60,
+            external_drying=False,
+        )
         z["data"].update(external_status="Residual heat", external_temperature=52)
         z["relay"] = dict(
             state="Heating",
@@ -222,6 +227,11 @@ def run(folder):
             assert not page.locator("#heat-temp").is_visible()
             page.locator("#heat-source").select_option("climate.sauna")
             page.locator("#heat-temp").fill("36")
+            drying = page.locator("#heat-drying")
+            is_floor = page.locator("heatshift-panel").evaluate("el=>el.zone.kind==='floor'")
+            assert bool(drying.count()) == is_floor
+            if is_floor:
+                drying.check()
             assert page.locator("dialog").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
             page.locator("#external summary").click()
             if page.locator("#bands").evaluate("el=>el.open"):
@@ -244,6 +254,7 @@ def run(folder):
             page.locator("dialog .primary").click()
             page.locator("#notice").get_by_text("Settings saved", exact=False).wait_for()
             assert page.evaluate("window.tuned.external_threshold") == 36
+            assert page.evaluate("window.tuned.external_drying") == is_floor
             if width < 950:
                 page.locator("#zone").select_option("1")
                 page.locator("#zone").select_option("0")

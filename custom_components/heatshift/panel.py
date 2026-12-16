@@ -224,8 +224,12 @@ async def tune(hass, connection, msg):
         hass.config_entries.async_update_entry(z.entry, options=local)
         z.cfg = cfg
         if source != previous:
-            z.external = external.Source(cfg)
-            z.last_train = z.response_key = None
+            updated = external.Source(cfg)
+            if updated.config != z.external.config:
+                z.external = updated
+                z.last_train = z.response_key = None
+            else:
+                z.external.drying = updated.drying
         if "savings" in msg and msg["savings"] != (z.mode == "savings"):
             z.mode = "savings" if msg["savings"] else "advisory"
             await z.work(z.db.save, "mode", z.mode)
@@ -287,6 +291,6 @@ async def setup_panel(hass):
         "heatshift-panel",
         sidebar_title="HeatShift",
         sidebar_icon="mdi:heating-coil",
-        module_url="/heatshift-assets/heating-panel.js?v=1.12.0",
+        module_url="/heatshift-assets/heating-panel.js?v=1.13.0",
         require_admin=True,
     )

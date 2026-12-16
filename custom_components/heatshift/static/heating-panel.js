@@ -426,6 +426,8 @@ class HeatShiftPanel extends HTMLElement{
     <label style="display:block">Heat source<select style="display:block;width:100%;max-width:100%;margin-top:8px" id="heat-source"></select></label>
     <label id="heat-threshold">Hot at · °C<input id="heat-temp" type="number" step="any" min="0" max="500" required value="${x.external_threshold}"></label>
     <label id="heat-delay">Cooldown · min<input id="heat-tail" type="number" min="0" max="360" required value="${x.external_tail}"></label>
+    ${z.kind==="floor"?`<label class="choice" id="drying-row"><span class="row">Hold usual target for drying<input type="checkbox" id="heat-drying" ${x.external_drying?"checked":""}></span></label>
+    <p id="drying-note">Keep the usual floor target instead of price, night or away reductions. The thermostat still cycles normally. Power and temperature limits apply.</p>`:""}
     <p>While on or hot, and during cooldown, HeatShift skips price boosts and excludes these readings from normal learning. Comfort limits still apply. Changing the source or thresholds retrains this zone.</p></details>`
  }
  setupHeat(z){
@@ -438,6 +440,7 @@ class HeatShiftPanel extends HTMLElement{
    const sync=()=>{
      this.root.querySelector("#heat-threshold").style.display=/^(climate|sensor)\./.test(select.value)?"":"none"
      this.root.querySelector("#heat-delay").style.display=select.value?"":"none"
+     for(const el of this.root.querySelectorAll("#drying-row,#drying-note"))el.style.display=select.value?"":"none"
    }
    sync()
    select.onchange=sync
@@ -460,7 +463,8 @@ class HeatShiftPanel extends HTMLElement{
     const ext=this.zone.external?{previous_external:this.zone.external,external:{
       external_heat:form.querySelector("#heat-source").value,
       external_threshold:form.querySelector("#heat-temp").valueAsNumber,
-      external_tail:form.querySelector("#heat-tail").valueAsNumber
+      external_tail:form.querySelector("#heat-tail").valueAsNumber,
+      external_drying:Boolean(form.querySelector("#heat-source").value&&form.querySelector("#heat-drying")?.checked)
     }}:{}
     await this.h.callWS({type:"heatshift/tune",zone:this.zone.id,...ext,settings:values,original:this.zone.settings,savings:form.querySelector("#savings").checked,original_mode:this.zone.mode})
     await this.load(this.zone.id)
@@ -545,9 +549,10 @@ class HeatShiftPanel extends HTMLElement{
     <div class="row" style="margin-top:10px"><div><h2>${html(z.name)}</h2><p><span class="mint">${html(d.status)}</span> · ${z.armed?"Control on":z.resuming?"Resume pending":"Control off"}<br class="mobile"><span class="sep"> · </span>${z.kind==="floor"?"Floor":"Room"} ${num(d.probe,1,"°C")}${d.air!=null?` · Air ${num(d.air,1,"°C")}`:""}</p></div><button data-action="tune">Tune zone</button></div>
     ${!on?`<p class="notice">${this.r.recorder_history?"Includes local Recorder history. ":""}Read-only setpoint simulation · Outdoor temperature held constant, with no timed pauses or thermostat commands.</p>`:""}
     ${z.external?.external_heat?`<details class="notice"><summary>${html(this.h.states?.[z.external.external_heat]?.attributes?.friendly_name||z.external.external_heat)} · ${html(d.external_status||"Waiting")}${d.external_temperature!=null?" · "+num(d.external_temperature,1,"°C"):""}</summary>
-    <p>${["Heating","Residual heat"].includes(d.external_status)?"Price boosts paused. Comfort limits still apply.":d.external_status==="Unavailable"?"No heat assumed. Missing readings are excluded from learning.":"Boosts follow the normal plan."}</p>
+    <p>${["Heating","Residual heat"].includes(d.external_status)?z.external.external_drying?"Floor drying · Usual target "+num(s.base,1,"°C")+". Temperature and power limits apply.":"Price boosts paused. Comfort limits still apply.":d.external_status==="Unavailable"?"No heat assumed. Missing readings are excluded from learning.":"Boosts follow the normal plan."}</p>
     <p>${num((d.external_minutes??0)/60,1," h")} excluded for external heat in the last fit · ${d.external_sessions||0} eligible sessions</p>
-    <p>${d.external_delta!=null?"Median difference from the usual probe forecast over one hour · "+(d.external_delta>0?"+":"")+num(d.external_delta,2,"°C")+". Other heat gains can contribute.":"A validated model and three sessions with a stable target are needed for a one-hour estimate."}</p></details>`:""}
+    ${d.external_peak_rise!=null?`<p>Median peak rise within an hour after switch-off · ${num(d.external_peak_rise,2,"°C")} across ${d.external_stops} sessions with a steady target. Other heat gains can contribute.</p>`:""}
+    <p>${d.external_delta!=null?"Median difference from forecast in the first eligible hour · "+(Math.abs(d.external_delta)<0.005?"under 0.01°C":(d.external_delta>0?"+":"")+num(d.external_delta,2,"°C"))+". Other heat gains can contribute.":"A validated model and three sessions with a stable target are needed for a one-hour estimate."}</p></details>`:""}
     <div id="notice" role="status" class="mint"></div>
     <nav><div class="tabs">${tab("past",!f,"History")}${tab("future",!!f,"Forecast")}</div>${f?`<p>${span}</p>`:`<div class="tabs">${[1,7,30].map(day=>tab("days-"+day,this.days===day,day===1?"24 h":day+" days")).join("")}</div>`}</nav>
     ${x.energy==null?`<div class="metrics">${tile("Usual target",num(s.base,1,"°C"),z.kind==="floor"?"Floor":"Room")}${tile(f?"In 2 hours":"Current probe",num(f?rows[7]?.probe:d.probe,1,"°C"),f?"Temperature forecast":"Thermostat")}${tile("Outside range",num(minutes,0," min"),f?"Forecast":num(x.observed/60,1," h observed"))}</div><p class="notice">${d.power_method==="Uncalibrated"?"Zone kWh and cost need a circuit meter or a calibrated power estimate. The home graph uses the main meter.":"No zone power data for this interval."}</p>`:`<div class="metrics">${tile(f?"Forecast cost":"Estimated cost",eur(x.cost),money,"orange")}${tile("Electricity",num(x.energy,2," kWh"),html(d.power_method||"No data"))}${f?tile(diff<0?"Extra cost":"Potential saving",eur(diff==null?null:Math.abs(diff)),"vs usual target",diff>0?"mint":""):tile("Outside range",num(minutes,0," min"),num(x.observed/60,1," h observed"))}</div>`}

@@ -7,7 +7,12 @@ from statistics import median
 
 from .thermal import STEP, initial, number, quarters
 
-DEFAULTS = {"external_heat": "", "external_threshold": 35, "external_tail": 60}
+DEFAULTS = {
+    "external_heat": "",
+    "external_threshold": 35,
+    "external_tail": 60,
+    "external_drying": False,
+}
 UNKNOWN, CLEAR, ACTIVE, HOT = -1, 0, 1, 2
 
 
@@ -45,11 +50,14 @@ def validate(hass, cfg, values):
         or not isinstance(values["external_heat"], str)
         or type(values["external_threshold"]) not in (int, float)
         or number(values["external_threshold"], 0, 500) is None
+        or type(values["external_drying"]) is not bool
         or type(values["external_tail"]) is not int
         or not 0 <= values["external_tail"] <= 360
     ):
         raise ValueError("Check the source, temperature (0–500°C) and cooldown (0–360 minutes).")
     eid = values["external_heat"]
+    if values["external_drying"] and (not eid or cfg.get("kind") != "floor"):
+        raise ValueError("Floor drying needs a floor zone and a heat source.")
     if not eid:
         return
     if eid in (cfg["thermostat"], cfg.get("air")):
@@ -123,9 +131,30 @@ def effect(rows, warm, model):
     return len(deltas), round(median(deltas), 3) if len(deltas) >= 3 else None
 
 
+def after_shutdown(rows, raw):
+    """Observed peak above switch-off, without attributing heat to one cause."""
+    points = {row.ts: row for row in rows}
+    rises = []
+    for t, code in raw.items():
+        # Require a full preceding half-hour on and a complete hour off.
+        if code not in (CLEAR, HOT) or raw.get(t - 300) != ACTIVE:
+            continue
+        if any(raw.get(u) != ACTIVE for u in range(t - 1800, t, 300)):
+            continue
+        if any(raw.get(u) not in (CLEAR, HOT) for u in range(t, t + 3600, 300)):
+            continue
+        span = [points.get(u) for u in range(t, t + 3601, 300)]
+        if None in span or len({s.target for s in span}) != 1:
+            continue
+        rises.append(max(s.probe for s in span) - span[0].probe)
+    return len(rises), round(median(rises), 2) if len(rises) >= 3 else None
+
+
 class Source:
     def __init__(self, cfg, saved=None):
         self.config = settings(cfg)
+        # Drying only changes planning. Preserve thermal evidence from earlier versions.
+        self.drying = self.config.pop("external_drying") and cfg.get("kind") == "floor"
         self.entity = self.config["external_heat"]
         self.raw = {}
         if saved and saved.get("config") == self.config:
@@ -141,7 +170,9 @@ class Source:
     def slots(self, slots):
         if not self.until:
             return slots
-        return [replace(x, external=True) if x.ts < self.until else x for x in slots]
+        return [
+            replace(x, external=True, drying=self.drying) if x.ts < self.until else x for x in slots
+        ]
 
     async def refresh(self, hass, ts, train, bootstrap):
         if not self.entity:
@@ -208,6 +239,8 @@ class Source:
 
     def estimate(self, rows, model):
         sessions, delta = effect(rows, self.warm, model)
+        stops, rise = after_shutdown(rows, self.raw)
+        self.data.update(external_stops=stops, external_peak_rise=rise)
         self.data.update(
             external_sessions=sessions,
             external_delta=delta,

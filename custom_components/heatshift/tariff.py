@@ -112,13 +112,16 @@ def solve(r, slots, p, lo=None, hi=None):
     actions = action_set(p)
     normal = transitions(r, actions, low, high)
     restricted = transitions(r, tuple(a for a in actions if a <= 0), low, high)
+    maintain = transitions(r, (0.0,), low, high) if any(x.drying for x in slots) else None
     # Repay any missing heat at a nonnegative reference price. No credit for surplus.
     settlement = max(0.0, fmean(x.price for x in slots))
     costs = [max(0.0, -low - (high - low) * k / N) * settlement / r.gain for k in range(N + 1)]
     policy = {}
     for x in reversed(slots):
         choices = (
-            restricted
+            maintain
+            if x.drying and not x.guarded
+            else restricted
             if (p.no_late_boost and x.hour == 23 or x.external or x.guarded or x.away or x.setback)
             else normal
         )
@@ -143,7 +146,7 @@ def choose(row, s, p, x):
     # In-flight energy still reaches the sensor after changing the target.
     position = s.probe - p.base + 0.65 * s.trend
     k = round(limit((position - low) / (high - low), 0, 1) * N)
-    target = p.base + offsets[k]
+    target = p.base if x.drying and not x.guarded else p.base + offsets[k]
     air = s.probe if p.kind == "room" else s.air
     if s.probe <= p.low + 0.1:
         target = p.base

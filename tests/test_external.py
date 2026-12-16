@@ -1,5 +1,6 @@
 """External heat never commands its source or replaces protection against cold."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 from homeassistant.core import State as Entity
@@ -93,10 +94,11 @@ async def test_tune_and_reload():
             original=old["settings"],
             previous_external=old["external"],
         )
-        config = dict(ext.DEFAULTS, external_heat=SOURCE)
+        config = dict(ext.DEFAULTS, external_heat=SOURCE, external_drying=True)
         for bad in (
             dict(config, external_heat=old["thermostat"]),
             dict(config, external_tail=-1),
+            dict(config, external_drying="yes"),
             dict(config, external_heat="sensor.missing"),
         ):
             assert "error" in await call(hass, tune, external=bad, **msg)
@@ -106,5 +108,51 @@ async def test_tune_and_reload():
         assert entry.options["external_heat"] == SOURCE
         await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
+        assert entry.runtime_data.external.drying
         assert entry.runtime_data.data["external_status"] == "Residual heat"
         assert not writes
+
+
+def test_drying_rides_through_price_changes_holds_and_away():
+    p = Policy(23, 24, 25.5, kind="floor", air_low=19, air_high=23)
+    source = ext.Source(dict(kind="floor", external_heat=SOURCE, external_drying=True))
+    source.until = 3600
+    slots = source.slots(
+        [
+            Slot(t * 900, price, 0, 20, away=True, setback=1)
+            for t, price in enumerate([80, 1, 80, 1, 40, 1, 40, 1])
+        ]
+    )
+    state = State(24, 21)
+    for mode in ("balanced", "economy", "savings"):
+        for previous in (23, 25.5):
+            d = plan(replace(MODEL, room=(0,) * 5, kw=0.612), state, slots, p, mode, previous, 4)
+            assert d.path[:4] == (24,) * 4
+            assert d.reason == "floor drying"
+    assert not slots[4].drying
+    assert plan(MODEL, State(26, None), slots, p).target == 23
+    assert plan(MODEL, State(22, None), slots, p).target == 25.5
+    slots[0] = replace(slots[0], guarded=True)
+    assert plan(MODEL, state, slots, p).target == 23
+
+
+def test_peak_after_switch_off_requires_complete_stable_sessions():
+    raw = {}
+    rows = []
+    for i, peak in enumerate((0.3, 0.9, 0.5, 2.0)):
+        for j in range(-6, 13):
+            t = i * 86400 + j * 300
+            raw[t] = ext.ACTIVE if j < 0 else ext.HOT
+            rows.append(Sample(t, 24 + (peak if j == 3 else 0), 25 if i == 3 and j == 2 else 24, 0))
+    assert ext.after_shutdown(rows, raw) == (3, 0.5)
+    raw[900] = ext.UNKNOWN
+    assert ext.after_shutdown(rows, raw) == (2, None)
+
+
+def test_drying_does_not_invalidate_source_history():
+    cfg = dict(kind="floor", external_heat=SOURCE)
+    source = ext.Source(cfg)
+    source.raw = {0: ext.ACTIVE}
+    saved = source.estimate([], None)
+    restored = ext.Source(dict(cfg, external_drying=True), saved)
+    assert restored.drying and restored.raw == source.raw

@@ -77,7 +77,10 @@ def optimize(m, initial, slots, p, previous, hold):
     shifting = max(rates) - min(rates) >= p.spread and max(rates) > min(rates)
     avg = sum(rates) / len(rates)
     mean = [x.day_average if x.day_average is not None else avg for x in slots]
-    peaks = [shifting and x.price > v + p.peak_margin for x, v in zip(slots, mean, strict=True)]
+    peaks = [
+        shifting and not x.drying and x.price > v + p.peak_margin
+        for x, v in zip(slots, mean, strict=True)
+    ]
     # Only buy extra heat in advance of a more expensive interval.
     charge = [
         shifting
@@ -171,6 +174,8 @@ def optimize(m, initial, slots, p, previous, hold):
                     choices = (neutral,)
                 elif x.guarded:
                     choices = (a,)
+                elif x.drying:
+                    choices = (neutral,)
                 elif (
                     left
                     and a <= prior <= b
@@ -296,6 +301,8 @@ def optimize(m, initial, slots, p, previous, hold):
         or not p.low <= initial.probe <= p.high
         else "power limit"
         if slots[0].guarded
+        else "floor drying"
+        if slots[0].drying
         else "preheating"
         if target > bases[0]
         else "using stored heat"
