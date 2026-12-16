@@ -14,6 +14,7 @@ RUNTIME = [
     "entity.py",
     "button.py",
     "house.py",
+    "dashboard.py",
     "inputs.py",
     "planner.py",
     "tariff.py",

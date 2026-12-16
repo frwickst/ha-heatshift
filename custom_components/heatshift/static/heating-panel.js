@@ -66,6 +66,37 @@ input{width:100px;background:#111316;cursor:text}dialog p{margin:14px 0}
 .matches small{display:block}
 #picker [role=alert]{color:#ffb194;overflow-wrap:anywhere}
 @media(max-width:650px){.sources{grid-template-columns:1fr;gap:5px}.sources button{padding:7px 10px;gap:2px 6px}.sources button span:nth-child(2){white-space:normal;overflow-wrap:anywhere}}
+.preferences{max-width:1024px;margin:auto}.preferences .box>p{margin:5px 0 12px}.preferences .row a{font-size:13px}
+.pref-grid,.day-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.pref-grid label,.edit-zone{font-size:14px;border:0;border-bottom:1px solid var(--border);padding:7px 0;margin:0;min-height:44px}
+.edit-zone{width:100%;text-align:left;overflow-wrap:anywhere}
+.pref-grid label:last-child,.edit-zone:last-child{border:0}.pref-grid small{display:block;color:var(--mint);overflow-wrap:anywhere}
+.pref-grid input{width:84px;min-height:36px;padding:6px 8px;font-size:16px;text-align:right}
+.pref-grid [type=checkbox]{accent-color:var(--ink);width:22px;min-height:22px}
+.unit{display:flex;align-items:center;gap:6px;color:var(--sub);white-space:nowrap;min-width:139px;font-size:12px}
+.unit input{color:white}
+.save-bar{position:sticky;bottom:0;background:#101215;padding:12px 0 calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--border);margin-top:14px}
+.save-bar p:not(:empty){padding-bottom:10px;color:var(--ink)}
+header [data-action=settings],header [data-action=back]{margin-left:auto}header button+a:first-of-type{margin-left:0}
+main .box h3,main section{min-width:0;overflow-wrap:anywhere}
+@media(max-width:800px){.pref-grid,.day-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:420px){.unit{min-width:115px}.pref-grid input[type=number]{width:65px}.pref-grid label{gap:4px;font-size:13px}.save-bar button{font-size:13px}}
+.day-grid{margin:0 0 22px;align-items:start}.day-grid p{margin:7px 0 0}
+.consumption{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:15px 0}
+.consumption strong{display:block;font-size:clamp(17px,1.8vw,25px);font-weight:500;letter-spacing:-.6px}
+.hourly,.price-strip{display:flex;align-items:flex-end;gap:3px;height:118px;margin-top:16px;border-bottom:1px solid var(--border);background:repeating-linear-gradient(to top,transparent 0,transparent calc(33% - 1px),#303338 33%)}
+.hour,.price-strip i{flex:1;background:#545c6a}
+.hour{display:flex;flex-direction:column-reverse;height:100%;background:none;cursor:pointer}
+.hour i{display:block;background:var(--mint)}.hour i+i{background:repeating-linear-gradient(130deg,#ff994c 0 3px,#b96635 3px 6px)}
+.day-grid .gap{background:repeating-linear-gradient(130deg,transparent 0 4px,#33363b 4px 6px)}
+.hour:hover,.hour:focus{outline:1px solid white}.inspect{padding:9px 0;color:#ddd;border-top:1px solid var(--border)}
+.axis{margin:4px 0 10px}.axis small{font-size:11px}
+.price-strip{height:54px;gap:1px;margin-top:10px}.price-strip i{position:relative}.price-strip .up{background:var(--mint)}.price-strip .down{background:var(--ink)}.here{outline:1px solid white}
+.period{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;font-size:13px;gap:8px;padding:4px 0}
+.period b{font-weight:500;text-align:right}.current{background:#ffffff0b;box-shadow:-5px 0 var(--ink)}
+.plan-title{border-top:1px solid var(--border);margin-top:11px;padding-top:12px}
+.timing .tabs{width:auto}.timing .tabs button{padding:7px 10px}
+@media(max-width:500px){.day-grid .box{padding:12px}.timing>.row{flex-wrap:wrap}.timing .tabs button{font-size:12px;padding:6px 8px}.period{font-size:12px;gap:4px}.hourly{height:90px}}
 @media(max-width:950px){.sep{display:none}.shell{grid-template-columns:minmax(0,1fr);gap:14px}.mobile{display:flex}.mobile select{flex:1;min-width:0;background:#191b1f}aside{display:none}header{margin-bottom:14px}}
 @media(max-width:600px){main{padding-top:10px}.box{padding:13px}.metrics,.explain{gap:7px}.explain{grid-template-columns:1fr}h1{font-size:19px}h2{font-size:24px}.row,header{gap:8px}.metrics{grid-template-columns:1fr 1fr}.metric:first-child{grid-column:span 2;display:grid;grid-template-columns:1fr auto;align-items:center}.metric:first-child strong{grid-row:span 2;margin:0;font-size:32px}.tag{font-size:10px}.tabs{width:100%}nav{gap:10px;margin-top:15px}.detail{display:grid;grid-template-columns:1fr 1fr;gap:6px}.detail .date{grid-column:span 2}button,a,select{padding:9px 10px}.tools{gap:6px}.tools h3{font-size:15px}p,small{font-size:12px}.tabs button{padding:7px 9px}.metric strong{font-size:23px}.metric{padding:11px}header a{font-size:13px}}
 @media(max-width:365px){.tools select{width:100%}.tag{letter-spacing:1px}.metric:first-child strong{font-size:26px}.row{flex-wrap:wrap}}`
@@ -90,7 +121,7 @@ class HeatShiftPanel extends HTMLElement{
   super()
   this.attachShadow({mode:"open"})
   this.days=1
-  this.metric="cost"
+  this.metric="probe"
   this.seq=0
   this.root=this.shadowRoot
   this.root.addEventListener("click",e=>this.clickAction(e.target.closest("button")?.dataset.action))
@@ -104,7 +135,7 @@ class HeatShiftPanel extends HTMLElement{
  }
  connectedCallback(){
    this.observer.observe(this)
-   this.timer=setInterval(()=>{if(!document.hidden&&!this.root.querySelector("dialog[open]"))this.load(this.zone?.id)},60000)
+   this.timer=setInterval(()=>{if(!document.hidden&&!this.preferences&&!this.root.querySelector("dialog[open]"))this.load(this.zone?.id)},60000)
    if(this.h)this.load(this.zone?.id)
  }
  disconnectedCallback(){clearInterval(this.timer);this.observer.disconnect();this.seq++}
@@ -139,6 +170,29 @@ class HeatShiftPanel extends HTMLElement{
  clickAction(a){
    if(a==="master")return this.toggleMaster()
    if(!a)return
+   if(a==="settings"||a==="back"||a.startsWith("edit-")){
+     if(this.dirty&&!window.confirm("Discard unsaved household changes?"))return
+     this.seq++
+     this.dirty=false
+     this.preferences=a==="settings"
+     this.scrollTop=0
+     if(this.preferences)return this.render()
+     return this.load(a.startsWith("edit-")?a.slice(5):this.zone?.id).then(()=>{
+       if(a.startsWith("edit-"))this.root.querySelector("dialog")?.showModal()
+     })
+   }
+   if(a==="factory"||a==="inherit"){
+     const form=this.root.querySelector(a==="factory"?"#defaults":"dialog form")
+     for(const [key,value] of Object.entries(a==="factory"?this.r.factory:this.r.defaults)){
+       const input=form.elements.namedItem(key)
+       if(!input)continue
+       if(input.type==="checkbox")input.checked=value
+       else input.value=value
+     }
+     form.dispatchEvent(new Event("input"))
+     return
+   }
+   if(a==="today"||a==="tomorrow"){this.scheduleDay=a==="today"?0:1;this.render();return}
    if(a.startsWith("source-"))return this.pickSource(a.slice(7))
    if(a==="menu")this.dispatchEvent(new CustomEvent("hass-toggle-menu",{bubbles:true,composed:true}))
    if(a==="retry")this.load()
@@ -147,6 +201,128 @@ class HeatShiftPanel extends HTMLElement{
    if(a==="close")this.root.querySelector("dialog").close()
    if(a==="future"||a==="past"){this.future=a==="future";if(this.metric==="plan_cost")this.metric="cost";this.render()}
    if(a.startsWith("days-")){this.days=Number(a.slice(5));this.load(this.zone.id)}
+ }
+ settingsPage(header){
+   const {defaults:v,limits,zones}=this.r
+   const line=(key,label,unit="",step="any")=>{
+     const custom=zones.filter(z=>z.overrides?.includes(key)).map(z=>html(z.name))
+     const control=key==="no_late_boost"?`<input type="checkbox" name="${key}" ${v[key]?"checked":""}>`:
+       `<input type="number" step="${step}" min="${limits[key][0]}" max="${limits[key][1]}" name="${key}" required value="${v[key]}">`
+     return `<label><span>${label}${custom.length?`<small>Custom · ${custom.join(", ")}</small>`:""}</span><span class="unit">${control} ${unit}</span></label>`
+   }
+   this.root.innerHTML=header+`<div class="preferences">
+     <div class="row"><h2>Settings</h2><a href="${manage}">Manage thermostats ↗</a></div>
+     <p class="notice">Choose a source to update it for all zones. You can edit settings with HeatShift off.</p>
+     ${this.sourceSettings()}
+     <h3>Household defaults</h3>
+     <p class="notice">Applies to new and existing zones. Custom values stay in place. Thermostat and room limits always take priority.</p>
+     <form id="defaults">
+     <div class="pref-grid">
+     <section class="box"><h3>Room comfort</h3><p>Air temperatures for the Savings profile. Floor targets stay in each zone.</p>
+     ${line("ideal","Preferred","°C")}${line("normal_min","Normal minimum","°C")}${line("normal_max","Normal maximum","°C")}${line("boost_max","Preheat ceiling","°C")}
+     </section>
+     <section class="box"><h3>Price peaks</h3><p>Allow cooler rooms only when the extra saving per zone covers reheating.</p>
+     ${line("peak_margin","Above daily average","c/kWh")}${line("mild_min","Mild minimum","°C")}${line("mild_eur","Mild saving required","€")}${line("deep_min","Deep minimum","°C")}${line("deep_eur","Deep saving required","€")}
+     </section>
+     <section class="box"><h3>Price and timing</h3><p>Include only fees missing from the price source. The 4 + 4 reference stays fixed.</p>
+     ${line("fee","Extra variable fee","c/kWh")}${line("spread","Minimum price spread","c/kWh")}${line("minimum","Hold between changes","× 15 min",1)}${line("no_late_boost","Skip boosts from 23:00")}
+     </section>
+     <section class="box"><h3>Night and away</h3><p>Local hours from 0 to 23. A reduction of zero keeps the usual temperature.</p>
+     ${line("night_start","Night starts","h",1)}${line("night_end","Night ends","h",1)}${line("night_drop","Night reduction","°C")}${line("away_drop","Away reduction","°C")}
+     </section>
+     <section class="box"><h3>Heating pauses</h3><p>Zero minutes disables pauses. Permission to turn a thermostat off is separate.</p>
+     ${line("pause_limit","Maximum pause","min",15)}${line("pause_buffer","Restart margin","°C")}${line("pause_cents","Extra saving","c")}
+     </section>
+     <section class="box"><h3>Zones</h3><p>Review room limits and override individual defaults. Custom values appear next to each setting.</p>
+     ${zones.map(z=>`<button class="edit-zone row" type="button" data-action="edit-${html(z.id)}"><span>${html(z.name)}</span><small>${z.overrides?.length?z.overrides.length+" custom":"Inherited"} ›</small></button>`).join("")}</section>
+     </div>
+     <div class="save-bar"><p role="status" id="feedback">${this.saved?"Defaults saved.":""}</p><div class="row"><button type="button" data-action="factory">Reset defaults</button><button type="submit" class="primary">Save defaults</button></div></div>
+     </form></div></main>`
+   this.saved=false
+   const form=this.root.querySelector("#defaults")
+   form.oninput=()=>{
+     this.dirty=true
+     form.querySelector("#feedback").textContent="Save or discard changes before editing sources."
+     this.root.querySelectorAll(".sources button").forEach(b=>b.disabled=true)
+   }
+ }
+ async saveDefaults(form){
+   const values=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,Number(v)]))
+   values.no_late_boost=form.elements.no_late_boost.checked
+   const button=form.querySelector(".primary")
+   button.disabled=true
+   try{
+     await this.h.callWS({type:"heatshift/defaults",settings:values,original:this.r.defaults})
+     this.dirty=false
+     this.saved=true
+     await this.load(this.zone?.id)
+   }catch(err){
+     button.disabled=false
+     form.querySelector("#feedback").textContent=err.message||"Unable to save settings."
+   }
+ }
+ dayCards(d,z){
+   const el=this.r.electricity,days=this.r.prices
+   if(!el||!days)return ""
+   const now=this.r.now
+   const powerMax=Math.max(.01,...el.hours.map(h=>h.actual+h.forecast))
+   const clock=t=>this.when(t,false)
+   const energy=v=>num(v,1," kWh")
+   const hours=el.hours.map(h=>{
+     const title=clock(h.at)+(h.at<now?" · "+energy(h.actual)+" recorded":"")+(h.forecast?" · "+energy(h.forecast)+" estimated":"")+(h.missing?" · incomplete":"")
+     return `<span class="hour ${h.missing?"gap":""}" tabindex="0" aria-label="${title}" title="${title}"><i style="height:${100*h.actual/powerMax}%"></i><i style="height:${100*h.forecast/powerMax}%"></i></span>`
+   }).join("")
+   const axis=slots=>`<div class="row axis">${[0,.25,.5,.75].map(x=>`<small>${clock(slots[Math.round(x*slots.length)].at)}</small>`).join("")}<small>24:00</small></div>`
+   const future=this.scheduleDay||0,slots=days[future]
+   const timed=slots.every(p=>p.offset!=null)
+   const high=Math.max(0,...slots.map(p=>p.price||0)),low=Math.min(0,...slots.map(p=>p.price||0))
+   const range=high-low||1
+   const maxHour=el.hours.filter(h=>!h.missing).sort((a,b)=>b.actual+b.forecast-a.actual-a.forecast)[0]
+   const temps=new Map((d.schedule||[]).map(r=>[r.at,r]))
+   const row=(at,offset,coast=false)=>({at,offset,coast})
+   const plan=slots.filter(p=>temps.has(p.at)).map(p=>{
+     const r=temps.get(p.at)
+     return row(p.at,r.target-z.settings.base,r.phase==="Coast")
+   })
+   const windows=(points,base)=>{
+     const groups=[]
+     for(const p of points){
+       if(!p.coast&&!p.offset)continue
+       const last=groups.at(-1)
+       if(last&&last.end===p.at&&last.offset===p.offset&&last.coast===p.coast)last.end+=900
+       else groups.push({...p,end:p.at+900})
+     }
+     return groups.map(g=>{
+       const active=g.at<=now&&now<g.end
+       const label=g.coast?"Ⅱ Pause":g.offset>0?"↑ Boost":"↓ Setback"
+       const target=g.coast?"Off":base!=null?num(base+g.offset,1,"°C"):(g.offset>0?"+":"")+num(g.offset,1,"°C")
+       const end=g.end===slots.at(-1).at+900?"24:00":clock(g.end)
+       return `<div class="period ${active?"current":""}"><span class="${g.coast?"":g.offset>0?"mint":"orange"}">${label}</span><span>${clock(g.at)} – ${end}</span><b>${target}</b></div>`
+     }).join("")||"<p>No changes in the available intervals.</p>"
+   }
+   const prices=slots.map(p=>{
+     const label=clock(p.at)+" · "+num(p.price,2," c/kWh")
+     return `<i title="${label}" class="${p.price==null?"gap":p.offset>0?"up":p.offset<0?"down":""} ${now>=p.at&&now<p.at+900?"here":""}" style="bottom:${p.price==null?0:100*(Math.min(0,p.price)-low)/range}%;height:${p.price==null?100:Math.max(2,100*Math.abs(p.price)/range)}%"></i>`
+   }).join("")
+   const remaining=(d.schedule||[]).filter(r=>r.at+900>now&&r.at<days[1][0].at)
+   const kwh=remaining.length&&remaining.every(r=>r.energy!=null)?remaining.reduce((sum,r)=>sum+r.energy*Math.min(1,(r.at+900-now)/900),0):null
+   return `<div class="day-grid">
+    <section class="box power"><div class="row"><h3>Home electricity</h3><span class="tag">Today</span></div>
+    <div class="consumption"><div><small>Projected total</small><strong class="orange">${energy(el.projected)}</strong></div><div><small>Recorded</small><strong>${energy(el.used)}</strong></div><div><small>Now</small><strong>${num(el.watts==null?null:el.watts/1000,2," kW")}</strong></div></div>
+    <div class="hourly">${hours}</div>${axis(el.hours)}
+    <div class="row"><small class="mint">■ Recorded</small><small class="orange">▧ Estimated · ${energy(el.estimated)}</small></div>
+    <p class="inspect" aria-live="polite">${maxHour?"Highest hour · "+clock(maxHour.at)+" · "+energy(maxHour.actual+maxHour.forecast):"Hourly electricity use · kWh"}</p>
+    ${el.projected_cost!=null?`<div class="row plan-title"><span>Estimated cost today</span><strong>${eur(el.projected_cost)}</strong></div><p>Uses this zone’s price feed and variable fees.</p>`:""}
+    <p>${el.projected==null?"Full-day estimate pending. Check Main power and Recorder statistics. Hatched gaps are unknown.":"Includes heating and other loads. Estimates use the median for each local hour over the previous seven days."}${el.gap_minutes?" "+el.gap_minutes+" minutes missing from today’s readings.":""}</p>
+    </section>
+    <section class="box timing"><div class="row"><h3>Heating windows</h3><div class="tabs">${tab("today",!future,"Today")}${tab("tomorrow",!!future,"Tomorrow")}</div></div>
+    <p>4 + 4 reference · 15 min prices${slots.some(p=>p.price!=null)?" · "+num(Math.min(...slots.map(p=>p.price??Infinity)))+"–"+num(Math.max(...slots.map(p=>p.price??-Infinity)),1," c/kWh"):""}</p>
+    <div class="price-strip">${prices}</div>${axis(slots)}
+    ${timed?windows(slots):"<p>Waiting for a complete day of electricity prices.</p>"}
+    <div class="row plan-title"><b>HeatShift · ${html(z.name)}</b><small>${this.r.enabled?(z.armed?"Plan":"Advisory"):"Preview only"}</small></div>
+    ${plan.length?`<p>${clock(plan[0].at)} – ${plan.at(-1).at+900===slots.at(-1).at+900?"24:00":clock(plan.at(-1).at+900)} · Targets vs ${num(z.settings.base,1,"°C")} usual</p>`+windows(plan,z.settings.base):`<p>${d.schedule?.length?"Outside the current forecast.":html(d.status)}${d.schedule?.length?"":" · No validated plan yet."}</p>`}
+    ${!future&&kwh!=null?`<p>Heating · ${energy(kwh)} from ${clock(Math.max(now,remaining[0].at))} to ${clock(remaining.at(-1).at+900)}</p>`:""}
+    </section></div>`
  }
  sourceSettings(){
    const sources=this.r.sources
@@ -211,13 +387,15 @@ class HeatShiftPanel extends HTMLElement{
  async save(e){
   e.preventDefault()
   const form=e.target
+  if(form.id==="defaults")return this.saveDefaults(form)
   const values=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,Number(v)]))
+  if(form.elements.no_late_boost)values.no_late_boost=form.elements.no_late_boost.checked
   form.querySelector(".primary").disabled=true
   try{
     await this.h.callWS({type:"heatshift/tune",zone:this.zone.id,settings:values,original:this.zone.settings,savings:form.querySelector("#savings").checked,original_mode:this.zone.mode})
     await this.load(this.zone.id)
     const msg=this.root.querySelector("#notice")
-    if(msg)msg.textContent="Settings saved. Recommendations updated."
+    if(msg)msg.textContent="Zone settings saved."
   }catch(err){
     form.querySelector("#err").textContent=err.message||"Unable to save. Try again."
     form.querySelector(".primary").disabled=false
@@ -228,23 +406,23 @@ class HeatShiftPanel extends HTMLElement{
  }
  render(){
   const {zones,history:h}=this.r,z=this.zone,f=this.future
-  let header=`<style>${css}</style><main><header><button class="hamb" aria-label="Menu" data-action="menu">☰</button><h1>HeatShift</h1><a href="${manage}">Settings</a><a href="/heatshift-assets/guide.html">Guide</a></header>`
+  let header=`<style>${css}</style><main><header><button class="hamb" aria-label="Menu" data-action="menu">☰</button><h1>HeatShift</h1>${this.r.defaults?tab(this.preferences?"back":"settings",!!this.preferences,this.preferences?"Overview":"Settings"):`<a href="${manage}">Settings</a>`}<a href="/heatshift-assets/guide.html">Guide</a></header>`
+  if(this.preferences&&this.r.defaults)return this.settingsPage(header)
   const on=this.r.enabled===true
   const arming=zones.filter(item=>item.armed).length
-  header+=`<section class="master"><div><strong>HeatShift · ${on?"On":"Off"}</strong><p>${on?(arming?arming+" zones under automatic control":"Observation only · Automatic control is off"):"All zones paused. No learning or scheduled heating changes."}</p></div><button role="switch" aria-label="Enable HeatShift" aria-checked="${on}" data-action="master"><span></span></button></section>`
-  if(this.r.sources)header+=this.sourceSettings()
-  if(!on){
-    this.rows=[]
-    this.root.innerHTML=header+`<section class="standby"><h2>Configured zones</h2><p>Turning on HeatShift starts observation. Thermostat control requires separate permission and arming for each zone.</p>${zones.map(item=>`<div class="row"><span>${html(item.name)}</span><small>${item.data.status==="disabled · restoration pending"?"Restoration pending":"Off"}</small></div>`).join("")}<a href="${add}">Add zone</a></section></main>`
-    return
-  }
+  header+=`<section class="master"><div><strong>HeatShift · ${on?"On":"Off"}</strong><p>${on?(arming?arming+" zones under automatic control":"Observation only · Automatic control is off"):"Read-only preview · No background learning or thermostat commands."}</p></div><button role="switch" aria-label="Enable HeatShift" aria-checked="${on}" data-action="master"><span></span></button></section>`
+  if(!z&&zones.length){this.root.innerHTML=header+`<p>Restart Home Assistant to finish updating HeatShift, then refresh this page.</p></main>`;return}
   if(!z){this.root.innerHTML=header+`<h2>Connect a thermostat</h2><p class="notice">Add a zone to start learning from local history.</p><a href="${add}">Add zone</a></main>`;return}
-  const d=z.data,s=z.settings,c=z.cal
+  const d=this.r.preview||z.data,s=z.settings,c=z.cal
+  header+=this.dayCards(d,z)
   const reporting=zones.filter(item=>item.data.cost_today!=null)
   const total=reporting.length?reporting.reduce((sum,item)=>sum+item.data.cost_today,0):null
   const headroom=reporting.length?Math.min(...reporting.map(item=>item.data.coverage_today??0)):0
   const group=`<div class="group"><div class="tag">Heating today</div><div class="pair"><b class="orange">${eur(total)}</b><small>${reporting.length} of ${zones.length} zones · ${num(headroom,0,"%+ priced")}</small></div></div>`
   const rows=this.rows=f?(d.schedule||[]).map(r=>({...r,plan_cost:r.cost})):h.points
+  if(!rows.some(p=>Number.isFinite(p[this.metric]))){
+    this.metric=["probe","price","energy","cost"].find(k=>rows.some(p=>Number.isFinite(p[k])))||"probe"
+  }
   const x=f?d:h.totals,diff=d.vs_timed
   const comp=f?d:(h.comparison||{}),planned=f?d.cost:comp.plan_cost
   const delta=v=>Number.isFinite(v)?(Math.abs(v)<.005?"Level":eur(Math.abs(v))+(v>0?" less":" more")):"—"
@@ -256,21 +434,25 @@ class HeatShiftPanel extends HTMLElement{
   const message=!d.schedule?.length?`Plan pending · ${html(d.status)}. Check the sensor inputs and recent target changes. A forecast needs a validated temperature response and two hours of prices.`:
    `${html(d.action)} · ${d.phase==="Coast"?"Heating off":num(d.target,1,"°C")} recommended now. ${d.weather?"Hourly weather included.":"Outdoor temperature held constant."}`
   this.root.innerHTML=header+`<div class="shell">
-    <aside>${group}<div class="tag">Zones · ${zones.length}</div>${zones.map(v=>`<button class="zone" aria-pressed="${z.id===v.id}" data-action="id-${html(v.id)}"><div class="row"><span>${html(v.name)}</span><span>${num(v.data.probe,1,"°")}</span></div><small>${eur(v.data.cost_today)} today · ${html(v.data.status)}</small></button>`).join("")}<a href="${add}">＋ Add zone</a></aside>
+    <aside>${on?group:""}<div class="tag">Zones · ${zones.length}</div>${zones.map(v=>`<button class="zone" aria-pressed="${z.id===v.id}" data-action="id-${html(v.id)}"><div class="row"><span>${html(v.name)}</span><span>${num(v.data.probe??v.current,1,"°")}</span></div><small>${on?eur(v.data.cost_today)+" today · ":""}${v.data.status==="disabled"?"Read only":html(v.data.status)}</small></button>`).join("")}<a href="${add}">＋ Add zone</a></aside>
     <section>
     <div class="mobile pair"><select id="zone" aria-label="Zone">${zones.map(v=>`<option value="${html(v.id)}" ${v.id===z.id?"selected":""}>${html(v.name)}</option>`).join("")}</select><a href="${add}">＋ Add zone</a></div>
     <div class="row" style="margin-top:10px"><div><h2>${html(z.name)}</h2><p><span class="mint">${html(d.status)}</span> · ${z.armed?"Control on":"Control off"}<br class="mobile"><span class="sep"> · </span>${z.kind==="floor"?"Floor":"Room"} ${num(d.probe,1,"°C")}${d.air!=null?` · Air ${num(d.air,1,"°C")}`:""}</p></div><button data-action="tune">Tune zone</button></div>
+    ${!on?`<p class="notice">${this.r.recorder_history?"Includes local Recorder history. ":""}Read-only setpoint simulation · Outdoor temperature held constant, with no timed pauses or thermostat commands.</p>`:""}
     <div id="notice" role="status" class="mint"></div>
     <nav><div class="tabs">${tab("past",!f,"History")}${tab("future",!!f,"Forecast")}</div>${f?`<p>${span}</p>`:`<div class="tabs">${[1,7,30].map(day=>tab("days-"+day,this.days===day,day===1?"24 h":day+" days")).join("")}</div>`}</nav>
-    <div class="metrics">${tile(f?"Forecast cost":"Estimated cost",eur(x.cost),money,"orange")}${tile("Electricity",num(x.energy,2," kWh"),html(d.power_method||"No data"))}${f?tile(diff<0?"Extra cost":"Potential saving",eur(diff==null?null:Math.abs(diff)),"vs 4 + 4 hours",diff>0?"mint":""):tile("Outside range",num(minutes,0," min"),num(x.observed/60,1," h observed"))}</div>
+    ${x.energy==null?`<div class="metrics">${tile("Usual target",num(s.base,1,"°C"),z.kind==="floor"?"Floor":"Room")}${tile(f?"In 2 hours":"Current probe",num(f?rows[7]?.probe:d.probe,1,"°C"),f?"Temperature forecast":"Thermostat")}${tile("Outside range",num(minutes,0," min"),f?"Forecast":num(x.observed/60,1," h observed"))}</div><p class="notice">${d.power_method==="Uncalibrated"?"Zone kWh and cost need a circuit meter or a calibrated power estimate. The home graph uses the main meter.":"No zone power data for this interval."}</p>`:`<div class="metrics">${tile(f?"Forecast cost":"Estimated cost",eur(x.cost),money,"orange")}${tile("Electricity",num(x.energy,2," kWh"),html(d.power_method||"No data"))}${f?tile(diff<0?"Extra cost":"Potential saving",eur(diff==null?null:Math.abs(diff)),"vs 4 + 4 hours",diff>0?"mint":""):tile("Outside range",num(minutes,0," min"),num(x.observed/60,1," h observed"))}</div>`}
+    <div class="box chart"><div class="tools"><h3>${f?"Planned heating":"Recorded history"}</h3><select id="metric" aria-label="Graph metric">${Object.entries(labels).filter(([v])=>v!=="plan_cost"||!f).map(([v,n])=>`<option value="${v}" ${v===this.metric?"selected":""}>${n}</option>`).join("")}</select></div>
+    <p class="notice">${f?`15 min intervals · ${num(minutes,0," min")} outside range`:span+(this.r.recorder_history?" · Includes Recorder history":"")}</p>
+    <div id="plot"></div><div class="detail" id="detail"></div></div>
     <div class="box compare"><div class="row"><h3>Cost comparison</h3><span class="tag">${f?"Forecast":num(comp.comparison_minutes/60,1," h matched")}</span></div>
     ${planned!=null?`<div style="display:grid;grid-template-columns:1fr auto auto;gap:8px 14px;align-items:center;margin:14px 0;font-size:13px;font-variant-numeric:tabular-nums">
     <small>Strategy</small><small style="text-align:right">Cost</small><small style="text-align:right">Plan difference</small>
     ${[["Static",comp.static_cost,comp.vs_static],["4 + 4 hours",comp.timed_cost,comp.vs_timed],["Integration",planned,null]].map(([label,v,diff],i)=>`<span class="${i===2?"orange":""}">${label}</span><b style="text-align:right">${eur(v)}</b><span style="text-align:right" class="${diff>0?"mint":diff<0?"orange":""}">${delta(diff)}</span>`).join("")}</div>
     <p>${f?"Same price intervals, before any end-of-plan recovery reserve.":"First recommendation per completed quarter. These modeled costs are separate from recorded usage."} ${comp.timed_cost==null?"Full daily prices needed for 4 + 4 hours.":""}</p>`:`<p>${f?"Waiting for a calibrated plan.":"Comparison starts with the first complete quarter with a plan and full daily prices. Missing intervals are excluded."}</p>`}
     <details><summary>How the estimates work</summary><p>Static holds the usual target. The current schedule adds 1.5°C in four cheap hours and subtracts 1°C in four expensive hours. The integration uses the selected profile. Each path tracks its own temperature. History resets at midnight, after a gap or when the profile or usual target changes. Savings are estimates.</p></details></div>
-    ${z.mode==="tariff"?`<div class="box profile"><div class="row"><h3>Tariff · preview only</h3><span class="mint">Control disabled</span></div><p>${d.published_quarters?num(d.published_quarters/4,2," h")+" of published prices available. The comparison covers up to 24 h.":html(d.status)} Targets are simulated at 15-minute intervals within your configured limits.</p></div>`:""}
-    ${z.mode==="savings"?`<div class="box profile">
+    ${on&&z.mode==="tariff"?`<div class="box profile"><div class="row"><h3>Tariff · preview only</h3><span class="mint">Control disabled</span></div><p>${d.published_quarters?num(d.published_quarters/4,2," h")+" of published prices available. The comparison covers up to 24 h.":html(d.status)} Targets are simulated at 15-minute intervals within your configured limits.</p></div>`:""}
+    ${on&&z.mode==="savings"?`<div class="box profile">
     <div class="row"><h3>Savings · ${html(d.tier||"Waiting for data")}</h3><span class="mint">${num(s.ideal,1,"°C")} preferred</span></div>
     ${d.tier?`<p>Forecast room air ${num(d.coolest)}–${num(d.warmest)}°C · ${num(d.below_normal,0," min")} below ${num(s.normal_min)}°C · ${num(d.charging/60,1," h")} preheating</p>
     <p>${d.tier==="normal"?"No extra cooling selected.":eur(d.incremental)+" extra vs a warmer plan."} Recovery allowance ${eur(d.recovery)}. After recovery vs usual targets ${eur(d.net)}.${d.status==="review room limits"?" Check the room sensor and limits. Automatic control is blocked.":""}</p>`:`<p>${html(d.status)}. Review room air, calibrated power and prices in Settings.</p>`}
@@ -288,20 +470,18 @@ class HeatShiftPanel extends HTMLElement{
     <p>Expected electricity over the available window · ${num(d.coast_energy,3," kWh")}${d.stored!=null?" · Estimated heat above floor minimum "+num(d.stored,2," kWh"):""}</p>`:""}
     <p>Planning stops at the last supported interval. Pauses require separate permission in Advanced settings and a thermostat that can recover independently if Home Assistant stops.</p></details></div>`:""}
     </div>`:""}
-    <div class="box chart"><div class="tools"><h3>${f?"Planned heating":"Recorded history"}</h3><select id="metric" aria-label="Graph metric">${Object.entries(labels).filter(([v])=>v!=="plan_cost"||!f).map(([v,n])=>`<option value="${v}" ${v===this.metric?"selected":""}>${n}</option>`).join("")}</select></div>
-    <p class="notice">${f?`15 min intervals · ${num(minutes,0," min")} outside range`:span}</p>
-    <div id="plot"></div><div class="detail" id="detail"></div></div>
     <div class="explain"><div class="box"><h3>Comfort</h3><p>${z.kind==="floor"?"Floor":"Room"} ${num(s.low)}–${num(s.high)}°C · Usual ${num(s.base)}°C${s.air_low!=null?`<br>Air ${num(s.air_low)}–${num(s.air_high)}°C`:""}</p><p>${message}</p>
     <p>2 h prediction error ${num(d.error,2,"°C")}</p>
     <details><summary>Learning progress</summary><p>${d.model_samples??0} training intervals · ${d.validation_count??0} validation windows. The probe needs 48 windows and a lower error than holding the last reading (${num(d.persistence,2,"°C")}).</p><p>${d.horizon??rows.length} price intervals available. Recommendations require eight or more.</p></details></div>
     <div class="box"><h3>${html(d.power_method||"Awaiting data")}${d.circuit_w?` · ${num(d.circuit_w,0," W")}`:""}</h3>
-    <p>${d.power_method==="Uncalibrated"?"Select heating demand and phase power in Settings, or choose a dedicated meter.":`Costs use available readings and configured fees. ${f?"The comparison uses your normal targets, including setbacks. Savings are simulated.":"Gaps are excluded. History uses the current calibration and comfort limits."}`}</p>
+    <p>${d.power_method==="Uncalibrated"?"Use Settings → Manage thermostats to check demand and power meters. Observation is required for automatic calibration.":`Costs use available readings and configured fees. ${f?"The comparison uses your normal targets, including setbacks. Savings are simulated.":"Gaps are excluded. History uses the current calibration and comfort limits."}`}</p>
     ${c?`<details><summary>${c.hits} of ${c.tested} validation pulses matched</summary><p>${html(c.meter)} · ${c.period} s cycle · ×${num(c.scale,3)} demand. ${c.shifted} matches with demand shifted six hours.</p></details>`:""}
     </div></div>
     </section></div>
     <dialog aria-label="Tune zone"><form><div class="row"><h3>Tune ${html(z.name)}</h3><button data-action="close" type="button">Close</button></div>
-    <label class="choice"><span class="row">Savings profile<input type="checkbox" id="savings" ${z.mode==="savings"?"checked":""}></span></label>
-    <p>Preview the cheapest plan within your room limits. Control stays off. Turning Savings off returns to Advisory.</p>
+    ${this.r.defaults?`<p>${z.overrides?.length?"Custom settings · "+z.overrides.map(k=>html(k.replaceAll("_"," "))).join(", "):"Using household defaults"}</p><button type="button" data-action="inherit">Use household defaults</button><p>Resets comfort, pauses, fees and timing when saved. Thermostat limits stay unchanged.</p>`:""}
+    <label class="choice"><span class="row">Savings profile<input type="checkbox" id="savings" ${z.mode==="savings"?"checked":z.kind==="floor"&&s.air_low==null?"disabled":""}></span></label>
+    <p>${z.kind==="floor"&&s.air_low==null?"Savings needs an independent room sensor. Add one under Manage thermostats.":"Savings uses your room limits and calibrated heating power. Turning it off returns to Advisory."}</p>
     <details id="bands" ${z.mode==="savings"?"open":""}><summary>Room comfort and savings</summary>
     <p>Room limits · ${z.kind==="floor"&&s.air_low==null?"connect an air sensor":num(s.air_low??s.low)+"–"+num(s.air_high??s.high)+"°C"}. These limits take priority. Review them under Thermostat limits below.</p>
     ${Object.entries(prefs).slice(0,5).map(([k,label])=>field(k,label,s[k])).join("")}
@@ -316,8 +496,14 @@ class HeatShiftPanel extends HTMLElement{
     </details><details id="bounds" ${z.mode==="savings"?"":"open"}><summary>Thermostat limits and price spread</summary>
     <p>Keep at least ${num(z.step,2)}°C on both sides of the usual target. A larger price spread means fewer price-driven changes.</p>
     ${Object.keys(settings).filter(k=>k in s).map(k=>`<label>${settings[k]}<input type="number" step="any" name="${k}" required value="${s[k]}"></label>`).join("")}
-    </details><p id="err" role="alert">${z.armed?"Disarm before editing.":"Saving updates this zone and recalculates its plan."}</p>
-    <div class="row"><a href="${manage}">All settings</a><button type="submit" class="primary" ${z.armed?"disabled":""}>Save changes</button></div></form></dialog></main>`
+    </details>
+    ${"minimum" in s?`<details><summary>Price and timing</summary>
+    ${Object.entries({minimum:"Hold · 15 min intervals",fee:"Extra fee · c/kWh",night_start:"Night starts · hour",night_end:"Night ends · hour",night_drop:"Night reduction · °C",away_drop:"Away reduction · °C"}).map(([k,v])=>field(k,v,s[k])).join("")}
+    <label class="choice"><span class="row">Skip boosts from 23:00<input type="checkbox" name="no_late_boost" ${s.no_late_boost?"checked":""}></span></label></details>`:""}<p id="err" role="alert">${z.armed?"Disarm before editing.":"Saving updates this zone. It does not enable heating."}</p>
+    <div class="row"><a href="${manage}">Thermostats ↗</a><button type="submit" class="primary" ${z.armed?"disabled":""}>Save changes</button></div></form></dialog></main>`
+  for(const bar of this.root.querySelectorAll(".hour")){
+    bar.onfocus=bar.onpointerenter=bar.onclick=()=>this.root.querySelector(".inspect").textContent=bar.title
+  }
   this.chart()
  }
  chart(){
@@ -344,7 +530,7 @@ class HeatShiftPanel extends HTMLElement{
   }
   const n=Math.min(r.length,this.step===900?(w>810?9:w>470?5:3):Math.max(3,Math.floor((w-left)/92)))
   for(let j=0;j<n;j++){
-    const i=Math.floor(j*r.length/(n-1)),date=this.step>900
+    const i=n===1?0:Math.floor(j*r.length/(n-1)),date=this.step>900
     svg+=`<text x="${j===n-1?right:left+i*dx}" y="${h+23}" text-anchor="${j===0?"start":j===n-1?"end":"middle"}">${this.when(r[0].at+i*this.step,date,!date)}</text>`
   }
   const colors=["#ff8b42","#8dc7b6","#bfc9ff"]

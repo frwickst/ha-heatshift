@@ -11,6 +11,25 @@ from playwright.sync_api import sync_playwright
 def run(folder):
     script = Path("custom_components/heatshift/static/heating-panel.js").read_text()
     fixture = json.loads((folder / "fixture14.json").read_text())
+    from zoneinfo import ZoneInfo
+
+    from custom_components.heatshift.dashboard import boundaries, load_profile, price_days
+    from custom_components.heatshift.house import LIMITS, PREFERENCES
+
+    tz = ZoneInfo(fixture["timezone"])
+    now = fixture["now"]
+    start, _, end = boundaries(now, tz)
+    quotes = {ts: 9 + ((ts - start) // 3600 * 11) % 16 for ts in range(start, end, 900)}
+    values = {ts: 1000 + (ts // 3600 * 317) % 2500 for ts in range(start - 7 * 86400, now, 300)}
+    fixture.update(
+        defaults=PREFERENCES,
+        factory=PREFERENCES,
+        limits=LIMITS,
+        prices=price_days(quotes, now, tz),
+        electricity=dict(watts=1300, **load_profile(values, now, tz, quotes)),
+    )
+    for z in fixture["zones"]:
+        z["settings"] = {**PREFERENCES, **z["settings"]}
     # Exercise the historical comparison metric even before a fresh install has its first quarter.
     for histories in fixture["histories"].values():
         for h in histories.values():
@@ -52,10 +71,10 @@ def run(folder):
               return true
             }
             if(msg.type==="heatshift/master"){window.gate=msg.enabled;return msg.enabled}
-            if(!window.gate)return {enabled:false,zones:r.zones,sources:r.sources}
+            if(msg.type==="heatshift/defaults"){r.defaults=msg.settings;return true}
             let selected=msg.zone||r.selected
             if(msg.settings){r.zones.find(z=>z.id===selected).settings=msg.settings;return true}
-            return {...r,enabled:true,selected,history:r.histories[selected][msg.days]}
+            return {...r,enabled:!!window.gate,selected,history:r.histories[selected][msg.days]}
           }}
         }""",
             fixture,
@@ -63,7 +82,14 @@ def run(folder):
         page.set_viewport_size(dict(width=320, height=800))
         toggle = page.get_by_role("switch", name="Enable HeatShift")
         assert toggle.get_attribute("aria-checked") == "false"
-        assert not page.locator("[data-action='tune']").count()
+        page.locator("#plot svg").wait_for()
+        assert not page.locator(".sources").count()
+        assert page.locator(".hour").count() >= 23
+        assert page.locator(".period").count() >= 2
+        page.locator("[data-action=tomorrow]").click()
+        assert page.locator(".period").count() >= 2
+        page.locator("[data-action=today]").click()
+        page.locator("[data-action=settings]").click()
         assert page.locator(".sources button").count() == 3
         assert page.locator(".sources .tag").evaluate_all(
             "labels=>labels.every(el=>el.scrollWidth<=el.clientWidth+1)"
@@ -76,13 +102,19 @@ def run(folder):
         assert page.evaluate("window.edit") == dict(
             type="heatshift/source", key="load", previous=None, entity_id="sensor.power"
         )
-        assert toggle.get_attribute("aria-checked") == "false"
+        assert not toggle.count()
         for key in ["price", "weather"]:
             page.locator(f"[data-action=source-{key}]").click()
             assert page.locator("#picker .matches button[aria-pressed=true]").count() == 1
             assert page.locator("#picker").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
             page.get_by_text("Cancel", exact=True).click()
         assert page.locator(".sources").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        assert page.locator("main").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        page.locator("#defaults input[name=ideal]").fill("21.5")
+        page.locator("#defaults .primary").click()
+        page.get_by_text("Defaults saved.").wait_for()
+        assert page.locator("#defaults input[name=ideal]").input_value() == "21.5"
+        page.locator("[data-action=back]").click()
         assert page.evaluate("document.body.scrollWidth <= innerWidth")
         page.once("dialog", lambda dialog: dialog.dismiss())
         toggle.click()
@@ -92,6 +124,11 @@ def run(folder):
         page.locator("[role=switch][aria-checked=true]").wait_for()
         for width in [1440, 1024, 768, 390, 320]:
             page.set_viewport_size(dict(width=width, height=950))
+            page.locator("[data-action=settings]").click()
+            assert page.locator("main").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+            if width in (1440, 390):
+                page.screenshot(path=folder / f"settings-{width}.png")
+            page.locator("[data-action=back]").click()
             page.locator('[data-action="past"]').click()
             for days in [7, 30, 1]:
                 page.locator(f'[data-action="days-{days}"]').click()
@@ -113,6 +150,7 @@ def run(folder):
                         metric,
                     )
                 page.locator("h2").click()
+                page.locator("heatshift-panel").evaluate("e=>e.scrollTop=0")
                 if width in (1440, 390):
                     page.screenshot(path=folder / f"{action}-{width}.png")
             if page.locator("#cooling").count():

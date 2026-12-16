@@ -99,7 +99,15 @@ def projection(m, state, slots, decision, pol, mode):
         off = bool(decision.paused and decision.paused[i])
         if decision.recovery_energy:
             kwh = decision.recovery_energy[i]
-        phase = "Coast" if off else "Charge" if target > base else "Maintain"
+        phase = (
+            "Coast"
+            if off
+            else "Charge"
+            if target > base
+            else "Setback"
+            if target < base
+            else "Maintain"
+        )
         usual = m.effort(baseline, base) * m.kw / 4 if m.kw else None
         baseline = m.advance(baseline, base, slot.outside, slot.sun)
         state = next_state

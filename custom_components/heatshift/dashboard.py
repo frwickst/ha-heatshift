@@ -1,0 +1,248 @@
+"""Read-only panel projections. No controller writes, service calls or journal imports."""
+
+import asyncio
+import logging
+from collections import defaultdict
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from statistics import mean, median
+
+from . import comparison
+from .energy import daily, priced, projection, rating
+from .inputs import backfill, policy, power, quote_map, read, supports
+from .planner import make_slots, plan
+from .runtime import at_night, learn
+from .savings import readiness, review_required
+from .thermal import STEP, initial, number
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def boundaries(now, tz):
+    today = datetime.fromtimestamp(now, tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    return [int((today + timedelta(days=i)).timestamp()) for i in range(3)]
+
+
+def price_days(quotes, now, tz):
+    """Compare complete local days, preserving the actual quarter boundaries."""
+    start, end, stop = boundaries(now, tz)
+    visible = {t: v for t, v in quotes.items() if start <= t < stop}
+    timed = comparison.offsets(visible, tz)
+    return [
+        [dict(at=t, price=visible.get(t), offset=timed.get(t)) for t in range(a, b, STEP)]
+        for a, b in ((start, end), (end, stop))
+    ]
+
+
+def load_profile(readings, now, tz, quotes=None):
+    """Use completed 5-minute means and prior days at the same local time, once each."""
+    start, end, _ = boundaries(now, tz)
+    past = defaultdict(list)
+    prices = quotes or {}
+    cost = 0.0
+    complete = True
+    for t, watts in readings.items():
+        if t < start:
+            local = datetime.fromtimestamp(t, tz)
+            past[(local.date(), local.hour, local.fold)].append(max(0, watts))
+    hourly = defaultdict(list)
+    for (_, hour, _), values in past.items():
+        if len(values) >= 10:
+            hourly[hour].append(mean(values))
+    typical = {hour: median(values) for hour, values in hourly.items()}
+    bars = []
+    known = predicted = missing = 0
+    for t in range(start, end, 300):
+        if not (t - start) % 3600:
+            bars.append(dict(at=t, actual=0.0, forecast=0.0, missing=0))
+        slot = bars[-1]
+        if t < now and t in readings:
+            watts = max(0, readings[t])
+            slot["actual"] += watts / 12000
+            known += 1
+        elif (estimate := typical.get(datetime.fromtimestamp(t, tz).hour)) is not None:
+            watts = estimate
+            slot["forecast"] += watts / 12000
+            predicted += 1
+        else:
+            slot["missing"] += 5
+            missing += 1
+            continue
+        price = prices.get(t // STEP * STEP)
+        if price is None:
+            complete = False
+        else:
+            cost += watts / 12000 * price / 100
+    used = sum(b["actual"] for b in bars)
+    estimate = sum(b["forecast"] for b in bars)
+    return dict(
+        hours=bars,
+        projected_cost=cost if complete and not missing else None,
+        used=used if known else None,
+        projected=used + estimate if not missing else None,
+        estimated=estimate if predicted else None,
+        measured_minutes=known * 5,
+        missing_minutes=missing * 5,
+        gap_minutes=(now - start) // 60 - known * 5,
+    )
+
+
+def power_means(hass, entity, now, zone):
+    from homeassistant.components.recorder.statistics import statistics_during_period
+
+    start = boundaries(now, zone)[0]
+    rows = statistics_during_period(
+        hass,
+        datetime.fromtimestamp(start - 7 * 86400, UTC),
+        datetime.fromtimestamp(now, UTC),
+        {entity},
+        "5minute",
+        {"power": "W"},
+        {"mean"},
+    )
+    return {
+        int(r["start"]): w
+        for r in rows.get(entity, [])
+        if r["start"] + 300 <= now and (w := number(r.get("mean"), -100000, 100000)) is not None
+    }
+
+
+async def snapshot(hass, owner, key, stamp, func, *args):
+    """Bound Recorder work to one query per source and time bucket across viewers."""
+    if "recorder" not in hass.config.components:
+        return None
+    from homeassistant.components.recorder import get_instance
+
+    if not hasattr(owner, "panel_cache"):
+        owner.panel_cache = {}
+    lock, _, _ = owner.panel_cache.setdefault(key, (asyncio.Lock(), None, None))
+    async with lock:
+        _, saved, rows = owner.panel_cache[key]
+        if saved != stamp:
+            try:
+                rows = await get_instance(hass).async_add_executor_job(func, hass, *args)
+            except Exception:
+                _LOGGER.warning("Panel history unavailable for %s", key, exc_info=True)
+                rows = None
+            owner.panel_cache[key] = (lock, stamp, rows)
+        return rows
+
+
+def simulate(cfg, climate, obs, rows, quotes, tz, cal, mode):
+    """An ephemeral setpoint simulation, without controller or pause side effects."""
+    p = policy(cfg, climate)
+    ts = obs.ts
+    data = dict(
+        probe=obs.probe,
+        air=obs.air,
+        price=obs.price,
+        power_method=rating(cfg, cal)[0],
+        **daily(rows, ts, tz, rating(cfg, cal), p),
+    )
+    guard = bool(p.load_limit and (obs.load is None or obs.load > p.load_limit))
+    slots = make_slots(
+        ts // STEP * STEP, quotes, obs.outside, tz, away=obs.home is False, guard=guard
+    )
+    if cfg["night_drop"]:
+        slots = [
+            replace(x, setback=cfg["night_drop"])
+            if at_night(x.hour, cfg["night_start"], cfg["night_end"])
+            else x
+            for x in slots
+        ]
+    model, v = learn(rows, p.rated_w)
+    data.update(
+        horizon=len(slots),
+        model_samples=model.count if model else 0,
+        validation_count=v.count,
+        error=v.mae,
+        persistence=v.persistence,
+    )
+    if not supports(p, climate):
+        reason = "check thermostat limits"
+    elif not model or not v.ready:
+        reason = "waiting for reliable temperature history"
+    elif cfg.get("air") and not v.room_ready:
+        reason = "room model uncertain"
+    elif len(slots) < 8:
+        reason = "need two hours of prices"
+    elif p.load_limit and obs.load is None:
+        reason = "power sensor unavailable"
+    else:
+        model = priced(model, cfg, cal)
+        if (model.source == "meter" and obs.watts is None) or (
+            model.source == "demand" and obs.demand is None
+        ):
+            model = replace(model, kw=0, scale=1)
+        state = initial(obs, next((r for r in reversed(rows) if r.ts == ts - STEP), None))
+        profile = (
+            mode if mode in ("comfort", "balanced", "economy", "away", "savings") else "balanced"
+        )
+        if profile == "savings":
+            if reason := readiness(p, model, obs):
+                return dict(data, status=reason)
+        decision = plan(model, state, slots, p, profile, obs.target, 0)
+        if profile == "savings" and review_required(p, obs, decision):
+            return dict(data, status="review room limits")
+        data.update(projection(model, state, slots, decision, p, profile))
+        data.update(target=decision.target, action=decision.reason)
+        if model.kw and "cost" in data:
+            comparison.forecast(model, state, slots, p, data, comparison.offsets(quotes, tz))
+        reason = profile.title() + " preview"
+    data["status"] = reason
+    return data
+
+
+async def dashboard(hass, shared, z, now, days, enabled):
+    cfg = z.cfg
+
+    def get(key):
+        return hass.states.get(cfg[key]) if cfg.get(key) else None
+
+    quotes = quote_map(get("price"), cfg["fee"])
+    load = cfg.get("load")
+    means = (
+        await snapshot(hass, shared, "load", (load, now), power_means, load, now, z.tz)
+        if load
+        else {}
+    )
+    result = dict(
+        prices=price_days(quotes, now, z.tz),
+        electricity=dict(watts=power(get("load")), **load_profile(means or {}, now, z.tz, quotes)),
+    )
+    rows = await z.work(z.db.samples, now, days if enabled else max(10, days))
+    if not enabled or len(rows) < min(10, days) * 288:
+        # Keep high-frequency house/circuit meters and large price attributes out
+        # of Recorder history requests. Only use quotes we actually have.
+        inputs = {k: v for k, v in cfg.items() if k not in ("meter", "price", "load")}
+        archive = await snapshot(hass, z, "room", now // STEP, backfill, inputs, now)
+        lookup = {r.ts: replace(r, price=quotes.get(r.ts // STEP * STEP)) for r in archive or []}
+        lookup.update({r.ts: r for r in rows})
+        rows = sorted(lookup.values(), key=lambda r: r.ts)
+        result["recorder_history"] = bool(archive)
+    if not enabled:
+        states = {
+            cfg[k]: get(k)
+            for k in ("thermostat", "outside", "demand", "meter", "air", "home", "load")
+            if cfg.get(k)
+        }
+        obs, reason = read(states, now, cfg, quotes.get(now // STEP * STEP))
+        result["preview"] = dict(status=reason)
+        if obs:
+            excluded = await z.work(z.db.pause_times, now)
+            try:
+                result["preview"] = await z.work(
+                    simulate,
+                    cfg,
+                    get("thermostat"),
+                    obs,
+                    [r for r in rows if r.ts not in excluded and r.ts >= now - 10 * 86400],
+                    quotes,
+                    z.tz,
+                    z.calibration,
+                    z.mode,
+                )
+            except Exception:
+                _LOGGER.warning("Unable to simulate a read-only plan", exc_info=True)
+                result["preview"] = dict(status="preview unavailable")
+    return result, rows

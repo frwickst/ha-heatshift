@@ -8,8 +8,9 @@ from homeassistant.util import dt as dt_util
 
 from .comparison import recorded, totals
 from .const import DOMAIN
+from .dashboard import dashboard
 from .energy import interval, rating, summary
-from .house import KEYS, house, settings
+from .house import KEYS, LIMITS, PREFERENCES, house, overrides, settings, validate_defaults
 from .inputs import policy, supports
 from .planner import Policy
 from .runtime import master
@@ -39,24 +40,13 @@ def history(rows, start, end, source, p):
 
 
 EDIT = {
-    "pause_limit": (0, 120),
-    "pause_buffer": (0.1, 2.0),
-    "pause_cents": (0, 100),
-    "ideal": (17, 30),
-    "normal_min": (17, 30),
-    "normal_max": (17, 30),
-    "mild_min": (17, 30),
-    "deep_min": (17, 30),
-    "boost_max": (17, 30),
-    "mild_eur": (0, 100),
-    "deep_eur": (0, 100),
-    "peak_margin": (0, 100),
+    **LIMITS,
     "low": (4, 45),
     "base": (4, 45),
     "high": (4, 45),
-    "spread": (0, 100),
     "air_low": (5, 35),
     "air_high": (5, 35),
+    "no_late_boost": None,
 }
 
 
@@ -75,9 +65,13 @@ def detail(z):
         kind=z.cfg["kind"],
         mode=z.mode,
         armed=z.armed,
+        current=number(z.climate.attributes.get("current_temperature"), -5, 60)
+        if z.climate
+        else None,
         cal=z.calibration,
         settings={k: z.cfg[k] for k in EDIT if k in z.cfg},
         data=z.data,
+        overrides=sorted(overrides(settings(z.entry))),
         step=policy(z.cfg, z.climate).step if z.climate else 0.5,
     )
 
@@ -103,11 +97,15 @@ async def overview(hass, connection, msg):
     shared = house(hass)
     if shared.values is not None:
         result["sources"] = shared.values
-    if active and result["enabled"]:
+        result["defaults"] = shared.defaults
+        result["factory"] = PREFERENCES
+        result["limits"] = LIMITS
+    if active:
         z = next((x for x in active if x.entry.entry_id == msg.get("zone")), active[0])
         days = msg["days"]
         p = Policy(**{k: z.cfg[k] for k in Policy.__dataclass_fields__ if k in z.cfg})
-        rows = await z.work(z.db.samples, now, days)
+        view, rows = await dashboard(hass, shared, z, now, days, result["enabled"])
+        result.update(view)
         result["history"] = await z.work(
             history, rows, now - 86400 * days, now, rating(z.cfg, z.calibration), p
         )
@@ -153,33 +151,25 @@ async def tune(hass, connection, msg):
     if not z:
         return fail("Zone unavailable. Refresh this page.")
     async with z.lock:
-        if z.armed or z.owned or z.pause.record or z.closed:
+        if house(hass).updating or z.armed or z.owned or z.pause.record or z.closed:
             return fail("Disarm the zone and wait for restoration before editing.")
         values = msg["settings"]
         current = detail(z)["settings"]
         if msg["original"] != current or values.keys() != current.keys():
             return fail("Settings changed. Refresh and try again.")
         if any(
-            type(v) not in (int, float) or number(v, *EDIT[k]) is None for k, v in values.items()
+            type(v) not in (int, float) or number(v, *EDIT[k]) is None
+            for k, v in values.items()
+            if k != "no_late_boost"
         ):
             return fail("Check all numeric limits.")
         cfg = {**z.cfg, **values}
         if "savings" in msg and msg.get("original_mode") != z.mode:
             return fail("Profile changed. Refresh and try again.")
-        if not (
-            cfg["deep_min"]
-            <= cfg["mild_min"]
-            <= cfg["normal_min"]
-            < cfg["ideal"]
-            < cfg["normal_max"]
-            <= cfg["boost_max"]
-            and cfg["mild_eur"] <= cfg["deep_eur"]
-        ):
-            return fail(
-                "Order the temperature limits from coolest to warmest. Deep cooling must require at least as much saving as mild cooling."
-            )
-        if cfg["pause_limit"] % 15:
-            return fail("Use a multiple of 15 minutes for the pause limit.")
+        try:
+            validate_defaults({k: cfg[k] for k in PREFERENCES})
+        except ValueError as exc:
+            return fail(str(exc))
         if msg.get("savings"):
             if cfg["kind"] == "floor" and not cfg.get("air"):
                 return fail("Connect a room air sensor in Settings before selecting Savings.")
@@ -194,9 +184,10 @@ async def tune(hass, connection, msg):
             return fail(
                 "Keep at least one thermostat step on either side of the usual target and check the air limits."
             )
-        hass.config_entries.async_update_entry(
-            z.entry, options=house(hass).local({**settings(z.entry), **values})
-        )
+        shared = house(hass)
+        local = shared.local({**settings(z.entry), **values})
+        local["overrides"] = [k for k in PREFERENCES if cfg[k] != shared.defaults[k]]
+        hass.config_entries.async_update_entry(z.entry, options=local)
         z.cfg = cfg
         if "savings" in msg and msg["savings"] != (z.mode == "savings"):
             z.mode = "savings" if msg["savings"] else "advisory"
@@ -236,8 +227,22 @@ async def set_source(hass, connection, msg):
     connection.send_result(msg["id"], True)
 
 
+@ws.websocket_command(
+    {"type": DOMAIN + "/defaults", vol.Required("settings"): dict, vol.Required("original"): dict}
+)
+@ws.require_admin
+@ws.async_response
+async def set_defaults(hass, connection, msg):
+    try:
+        await house(hass).set_defaults(msg["settings"], msg["original"])
+    except ValueError as exc:
+        connection.send_error(msg["id"], "invalid_settings", str(exc))
+        return
+    connection.send_result(msg["id"], True)
+
+
 async def setup_panel(hass):
-    for handler in (overview, tune, set_master, set_source):
+    for handler in (overview, tune, set_master, set_source, set_defaults):
         ws.async_register_command(hass, handler)
     await panel_custom.async_register_panel(
         hass,
@@ -245,6 +250,6 @@ async def setup_panel(hass):
         "heatshift-panel",
         sidebar_title="HeatShift",
         sidebar_icon="mdi:heating-coil",
-        module_url="/heatshift-assets/heating-panel.js?v=1.7.1",
+        module_url="/heatshift-assets/heating-panel.js?v=1.8.0",
         require_admin=True,
     )

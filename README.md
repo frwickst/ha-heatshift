@@ -9,18 +9,27 @@ A local Home Assistant custom integration for price-aware heating. Each thermost
 1. Use Home Assistant Core 2026.12 or later. Open **Marketplace** or **HACS** and add `https://github.com/frwickst/ha-heatshift` as a custom repository of type **Integration**.
 2. Download HeatShift and restart Home Assistant when prompted. For manual installation, copy only `custom_components/heatshift` into your configuration directory under `custom_components/` and restart.
 3. Go to **Settings → Devices & services → Add integration → HeatShift**. Add a first zone and choose the correct thermostat feedback type. Enter the normal target without any temporary boost or setback.
-4. Open **HeatShift** in the sidebar. Under **Shared by all zones**, review **Main power**, **Weather** and **Electricity price**. Each opens its own searchable picker. You can save one without changing the others, even with HeatShift off.
+4. Open **HeatShift → Settings** in the sidebar. Under **Shared by all zones**, review **Main power**, **Weather** and **Electricity price**. Each opens its own searchable picker. You can save one without changing the others, even with HeatShift off.
 5. Add the remaining thermostats. They automatically use the shared sources. Keep **Allow manual arming** and **Permit timed HVAC Off in Savings** off. You can finish setting up every zone with HeatShift off.
 
 ### Master switch
 
-**HeatShift starts off.** Open **HeatShift** in the administrator sidebar to see the master switch and configured zones. While off, HeatShift skips learning, forecasts and new heating commands. The master is session-only. Restarting Home Assistant or unloading the last zone turns it off.
+**HeatShift starts off.** Open **HeatShift** in the administrator sidebar to see the master switch and configured zones. While off, HeatShift stops background observation and control. Opening the panel still shows a read-only simulation without saving samples, training the running controller or sending new heating commands. The master is session-only. Restarting Home Assistant or unloading the last zone turns it off.
 
 Turning on the master starts observation. It never arms a thermostat. Each zone still requires an active profile, separate permission and explicit arming. Turning off the master disarms all zones. An owned pause or setpoint from earlier operation may still need to be restored, including after a restart. Manual target changes take priority.
 
 The guide and optional dashboard card are served locally under `/heatshift-assets/`. For a dry run, keep automatic control off and compare forecasts with actual temperatures before changing an existing schedule.
 
 ## HeatShift sidebar
+
+**Overview** shows whole-home electricity and heating windows even with the master off. Recorded energy comes from five-minute mean power in Recorder, counting positive load only. For each hour, the forecast uses the median of the previous seven days’ hourly averages with at least ten readings per hour. This fills the remaining time and gaps in today’s data. A full total requires coverage for every interval. Cost uses the selected zone’s variable tariff. The household estimate includes all loads and does not assume that a proposed heating change will actually run.
+
+**Today** and **Tomorrow** show the 4 + 4 reference independently of the selected zone’s HeatShift plan. They use complete local price days and merge adjacent identical changes. These are calculated windows, not a report of other automations’ commands. The zone schedule groups changes against its usual target and distinguishes a timed pause from a lower setpoint.
+
+With the master off, opening a zone uses available journal data and up to ten days of Recorder history for a temporary simulation. The simulation requires a validated temperature response and two hours of contiguous prices. It uses constant outdoor temperature and excludes timed pauses. It uses Balanced for learning, advisory, manual and tariff modes. Savings requires calibrated power. The panel never feeds preview results back to the controller. Stored comparisons and automatic power calibration require observation.
+
+**Settings → Household defaults** contains the temperature ranges, price and savings thresholds, pause rules, night and away schedule, hold interval and variable fee. Save once for all inheriting zones. On upgrade, values different from factory defaults are retained as individual overrides. Use **Tune zone → Use household defaults** and save to clear overrides. Thermostat and room limits, profile selection and control permissions remain separate. Use **Settings → Manage thermostats** for sensors and device permissions.
+
 
 The admin sidebar appears when the integration loads. The three shared settings apply to existing and future zones. On upgrade, values that agree are adopted automatically. If sources differ, **Varies by zone** keeps the old assignments until you choose a replacement. Disarm all zones and wait for any restoration to finish before changing shared sources.
 
@@ -33,7 +42,7 @@ Zone setup suggests the thermostat’s demand sensor when its name matches. Adva
 
 ## Savings profile
 
-Open **HeatShift → Tune zone → Savings profile**. Review the existing thermostat and room limits, save while disarmed, then open Forecast. Selecting this profile never arms automatic control. Turning it off from the panel returns to Advisory. Selecting another profile through HA also disarms Savings. A separate air sensor and validated room model are required for floor feedback. Ambient thermostats use their own temperature. All zones require calibrated power or a fitted dedicated meter.
+Set preferences in **HeatShift → Settings**. Select **Tune zone → Savings profile** for each eligible zone. Review the existing thermostat and room limits, save while disarmed, then open Forecast. Selecting this profile never arms automatic control. Turning it off from the panel returns to Advisory. Selecting another profile through HA also disarms Savings. A separate air sensor and validated room model are required for floor feedback. Ambient thermostats use their own temperature. All zones require calibrated power or a fitted dedicated meter.
 
 | Room-air preference | Initial setting |
 | --- | --- |
@@ -44,7 +53,7 @@ Open **HeatShift → Tune zone → Savings profile**. Review the existing thermo
 | Deep reduction | 18°C for at least €0.50 extra per zone, adjustable down to 17°C |
 | Price peak | More than 3 c/kWh above the local day’s available average |
 
-All entries in this table are editable. A temperature limit is permission to drift, not a command to reach that temperature. Floor setpoints and device limits remain separate. Existing limits take priority, so a 19°C air minimum rules out an 18°C dip. Check the actual meaning of each thermostat probe before changing limits.
+These are editable household defaults. A temperature limit is permission to drift, not a command to reach that temperature. Floor setpoints and device limits remain separate. Existing limits take priority, so a 19°C air minimum rules out an 18°C dip. Check the actual meaning of each thermostat probe before changing limits.
 
 The planner compares purchase cost across the published price horizon, allowing up to 24 hours. Preheating requires a later price rise and an expected cost advantage over both a plan without discretionary preheating and usual settings. It accounts for the predicted loss of heat through the fitted temperature response. Cooler plans must clear the incremental threshold relative to warmer alternatives as well as against the usual target schedule. Savings tests use euros per zone per rolling plan. The first two hours after a peak allow recovery toward the normal band. Automatic control is blocked if the observed room is outside the absolute envelope or the predicted room cannot respect the limits within the review tolerances.
 

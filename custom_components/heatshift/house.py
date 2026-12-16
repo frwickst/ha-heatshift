@@ -7,8 +7,78 @@ import asyncio
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN
+from .const import DEFAULTS, DOMAIN, SAVINGS
 from .inputs import quote_map
+from .thermal import number
+
+PREFERENCES = {
+    key: DEFAULTS[key]
+    for key in (
+        *SAVINGS,
+        "spread",
+        "minimum",
+        "no_late_boost",
+        "night_start",
+        "night_end",
+        "night_drop",
+        "away_drop",
+        "fee",
+    )
+}
+LIMITS = {
+    "pause_limit": (0, 120),
+    "pause_buffer": (0.1, 2),
+    "pause_cents": (0, 100),
+    "ideal": (17, 30),
+    "normal_min": (17, 30),
+    "normal_max": (17, 30),
+    "boost_max": (17, 30),
+    "mild_min": (17, 30),
+    "deep_min": (17, 30),
+    "peak_margin": (0, 100),
+    "mild_eur": (0, 100),
+    "deep_eur": (0, 100),
+    "spread": (0, 100),
+    "minimum": (1, 16),
+    "night_start": (0, 23),
+    "night_end": (0, 23),
+    "night_drop": (0, 10),
+    "away_drop": (0, 10),
+    "fee": (-100, 100),
+}
+
+
+def validate_defaults(values):
+    if values.keys() != PREFERENCES.keys() or type(values["no_late_boost"]) is not bool:
+        raise ValueError("Refresh to load the latest settings.")
+    for key, bounds in LIMITS.items():
+        v = values[key]
+        if type(v) not in (int, float) or number(v, *bounds) is None:
+            raise ValueError(f"Check the range for {key.replace('_', ' ')}.")
+    if any(values[k] % 1 for k in ("minimum", "night_start", "night_end")):
+        raise ValueError("Use whole hours and whole numbers of quarters.")
+    if values["pause_limit"] % 15:
+        raise ValueError("Set the pause duration in 15-minute steps.")
+    if (
+        not values["deep_min"]
+        <= values["mild_min"]
+        <= values["normal_min"]
+        < values["ideal"]
+        < values["normal_max"]
+        <= values["boost_max"]
+    ):
+        raise ValueError(
+            "Keep the preferred temperature inside the normal range, reductions below it and preheating above it."
+        )
+    if values["mild_eur"] > values["deep_eur"]:
+        raise ValueError("Deep reductions must save at least as much as mild reductions.")
+
+
+def overrides(local):
+    # Older entries carried a copy of every factory setting.
+    keys = local.get("overrides", [k for k, v in PREFERENCES.items() if local.get(k, v) != v])
+    return {k: local[k] for k in keys if k in local and k in PREFERENCES}
+
 
 KEYS = ("load", "weather", "price")
 STORAGE = f"{DOMAIN}.house"
@@ -54,6 +124,7 @@ class House:
         self.store = Store(hass, 1, STORAGE)
         self.lock = asyncio.Lock()
         self.values = None
+        self.defaults = PREFERENCES.copy()
         self.updating = False
 
     async def load(self):
@@ -64,8 +135,10 @@ class House:
                 return
             saved = await self.store.async_load()
             if saved is not None:
-                self.values = saved
+                self.values = saved.get("sources", saved)
+                self.defaults = {**PREFERENCES, **saved.get("defaults", {})}
                 return
+            self.defaults = PREFERENCES.copy()
             entries = self.hass.config_entries.async_entries(DOMAIN)
             values = {}
             for key in KEYS:
@@ -84,7 +157,7 @@ class House:
             self.values = values
 
     def effective(self, local):
-        cfg = {**local, **self.values}
+        cfg = {**local, **self.values, **self.defaults, **overrides(local)}
         if not cfg.get("outside"):
             cfg["outside"] = cfg.get("weather")
         if cfg.get("demand") and not cfg.get("meter") and cfg.get("kind") != "heat_pump":
@@ -119,21 +192,55 @@ class House:
                     raise ValueError("A dedicated circuit meter cannot measure household power.")
                 if not entity_id and any(settings(e).get("load_limit") for e in entries):
                     raise ValueError("Remove the household power limit before clearing main power.")
-            self.updating = True
-            try:
-                values = {**self.values, key: entity_id}
-                await self.store.async_save(values)
-                self.values = values
-                failures = []
-                for entry in active:
-                    if not await self.hass.config_entries.async_reload(entry.entry_id):
-                        failures.append(entry.title)
-                if failures:
+            await self._commit(active, {**self.values, key: entity_id}, self.defaults)
+
+    async def set_defaults(self, values, previous):
+        async with self.lock:
+            if self.values is None or previous != self.defaults:
+                raise ValueError("Household settings changed. Refresh and try again.")
+            validate_defaults(values)
+            active = []
+            for e in self.hass.config_entries.async_entries(DOMAIN):
+                cfg = {**values, **overrides(settings(e))}
+                try:
+                    validate_defaults(cfg)
+                except ValueError as exc:
+                    raise ValueError(f"Check overrides in {e.title}. {exc}") from exc
+                if e.state != ConfigEntryState.LOADED:
+                    continue
+                z = e.runtime_data
+                if z.armed or z.owned or z.pause.record:
                     raise ValueError(
-                        "Saved. Check the zones that failed to reload: " + ", ".join(failures)
+                        "Disarm all zones and wait for restoration before editing defaults."
                     )
-            finally:
-                self.updating = False
+                if z.mode == "savings" and cfg["ideal"] != z.cfg["ideal"]:
+                    lo, hi = (
+                        ("air_low", "air_high") if z.cfg["kind"] == "floor" else ("low", "high")
+                    )
+                    if not z.cfg.get(lo, 100) <= cfg["ideal"] <= z.cfg.get(hi, -100):
+                        raise ValueError(
+                            f"Preferred temperature falls outside the limits for {e.title}."
+                        )
+                if any(z.cfg[k] != v for k, v in cfg.items()):
+                    active.append(e)
+            await self._commit(active, self.values, dict(values))
+
+    async def _commit(self, active, sources, defaults):
+        self.updating = True
+        try:
+            await self.store.async_save({"sources": sources, "defaults": defaults})
+            self.values = sources
+            self.defaults = defaults
+            failures = []
+            for entry in active:
+                if not await self.hass.config_entries.async_reload(entry.entry_id):
+                    failures.append(entry.title)
+            if failures:
+                raise ValueError(
+                    "Saved. Check the zones that failed to reload: " + ", ".join(failures)
+                )
+        finally:
+            self.updating = False
 
 
 def house(hass):

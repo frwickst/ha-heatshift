@@ -18,7 +18,7 @@
     "step": {
       "user": {
         "title": "1 · Connect your zone",
-        "description": "Choose what the thermostat measures. Main power, weather and electricity price are set separately in the HeatShift sidebar and shared by every zone.",
+        "description": "Choose what the thermostat measures. Main power, weather and electricity price are set separately under HeatShift → Settings and shared by every zone.",
         "data": {
           "name": "Zone name",
           "thermostat": "Thermostat",
@@ -102,7 +102,7 @@
           "kind": "Thermostat feedback",
           "air": "Independent air sensor for a floor zone"
         },
-        "description": "Choose what the thermostat measures. Main power, weather and electricity price are set separately in the HeatShift sidebar and shared by every zone."
+        "description": "Choose what the thermostat measures. Main power, weather and electricity price are set separately under HeatShift → Settings and shared by every zone."
       },
       "bounds": {
         "title": "2 · Set your comfort range",

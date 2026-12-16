@@ -43,7 +43,7 @@ uv venv --python 3.14
 uv pip install -r requirements-test.txt
 sandbox-exec -p '(version 1)(allow default)(deny network-outbound)' .venv/bin/python -m pytest -q
 .venv/bin/python -m tools.package
-sandbox-exec -p '(version 1)(allow default)(deny network-outbound)' .venv/bin/python -I tools/check_install.py dist/heatshift-1.7.1.zip
+sandbox-exec -p '(version 1)(allow default)(deny network-outbound)' .venv/bin/python -I tools/check_install.py dist/heatshift-1.8.0.zip
 ```
 
 Set `HEAT_TRACES` to an absolute directory with the local five-zone CSVs to enable the two additional private tests. Timestamps are shifted together into the temporary instance's retention window. The simulated thermostat accepts writes and feeds them back. Measured temperatures remain recorded observations, so this test establishes actuation and ownership behavior only. The offline simulator separately propagates a modeled temperature for each alternative.

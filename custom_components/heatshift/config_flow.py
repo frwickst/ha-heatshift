@@ -8,7 +8,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import DEFAULTS, DOMAIN
-from .house import common, house
+from .house import PREFERENCES, common, house, overrides
 from .inputs import policy, supports
 from .thermal import number
 
@@ -31,9 +31,9 @@ class Wizard:
         errors = {}
         defaults = self.original if editing else {}
         entries = self.hass.config_entries.async_entries(DOMAIN)
-        self.inherited = {}
+        self.inherited = house(self.hass).defaults.copy()
         if not editing:
-            for key in ("outside", "home", "fee", "phases"):
+            for key in ("outside", "home", "phases"):
                 value = common(entries, key)
                 if value is not None:
                     self.inherited[key] = value
@@ -163,6 +163,7 @@ class Wizard:
 
         config = {
             **DEFAULTS,
+            **house(self.hass).defaults,
             **{k: self.original[k] for k in SAVINGS if k in self.original},
             **self.data_in,
             **self.comfort,
@@ -171,6 +172,7 @@ class Wizard:
         }
         if not preferences and not self.original:
             config.update(self.inherited)
+        config["overrides"] = [k for k in PREFERENCES if config[k] != house(self.hass).defaults[k]]
         for key in ("load", "weather", "price"):
             # Only legacy zones with conflicting sources retain individual bindings.
             if key in self.original and key not in (house(self.hass).values or {}):
@@ -246,5 +248,6 @@ class Flow(Wizard, config_entries.ConfigFlow, domain=DOMAIN):
 
 class Options(Wizard, config_entries.OptionsFlowWithReload):
     async def async_step_init(self, user_input=None):
-        self.original = dict(self.config_entry.options or self.config_entry.data)
+        local = self.config_entry.options or self.config_entry.data
+        self.original = {**local, **house(self.hass).defaults, **overrides(local)}
         return await self.sources(user_input, True)
