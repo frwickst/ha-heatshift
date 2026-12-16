@@ -36,9 +36,12 @@ def sample_watts(row, source):
     return None
 
 
-def interval(row, source, p):
+def interval(row, source, p, ledger=None):
     watts = sample_watts(row, source)
     energy = watts / 12000 if watts is not None else None
+    block = ledger.get(row.ts) if ledger and source[0] != "Circuit meter" else None
+    if block:
+        energy = block["energy"]
     return dict(
         at=row.ts,
         probe=row.probe,
@@ -46,7 +49,11 @@ def interval(row, source, p):
         air=row.air,
         price=row.price,
         energy=energy,
-        cost=energy * row.price / 100 if energy is not None and row.price is not None else None,
+        cost=block["cost"]
+        if block
+        else energy * row.price / 100
+        if energy is not None and row.price is not None
+        else None,
         outside=5 if discomfort(row, p) > 0 else 0,
     )
 
@@ -68,14 +75,14 @@ def summary(rows, start, end):
     )
 
 
-def daily(rows, now, tz, source, p):
+def daily(rows, now, tz, source, p, ledger=None):
     midnight = int(
         datetime.fromtimestamp(now, tz)
         .replace(hour=0, minute=0, second=0, microsecond=0)
         .timestamp()
     )
     totals = summary(
-        [interval(r, source, p) for r in rows if midnight <= r.ts < now], midnight, now
+        [interval(r, source, p, ledger) for r in rows if midnight <= r.ts < now], midnight, now
     )
     return {f"{k}_today": v for k, v in totals.items()}
 

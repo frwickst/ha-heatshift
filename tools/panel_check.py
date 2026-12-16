@@ -30,9 +30,31 @@ def run(folder):
     )
     for z in fixture["zones"]:
         z["settings"] = {**PREFERENCES, **z["settings"]}
+        z["relay"] = dict(
+            state="Heating",
+            watts=600,
+            rated=600,
+            periods={
+                period: dict(runtime=83, energy=0.83, cost=0.067, priced=270)
+                for period in ("today", "month", "year")
+            },
+            calibration=dict(pairs=8, confidence="Validated", watts=600),
+            response=dict(windows=36),
+        )
     # Exercise the historical comparison metric even before a fresh install has its first quarter.
     for histories in fixture["histories"].values():
         for h in histories.values():
+            h["observed"] = dict(
+                minutes=45, static=0.145, timed=0.113, actual=0.091, vs_static=0.054, vs_timed=0.022
+            )
+            for point in h["points"][::2]:
+                t = point["at"]
+                point.update(
+                    tracked=15,
+                    runtime=5,
+                    runs=[[t + 90, t + 390]],
+                    tracked_at=[t, t + 300, t + 600],
+                )
             if "comparison" not in h:
                 h["comparison"] = dict(
                     static_cost=2.2,
@@ -133,6 +155,14 @@ def run(folder):
             for days in [7, 30, 1]:
                 page.locator(f'[data-action="days-{days}"]').click()
                 page.locator("svg").wait_for()
+            page.locator("#relay-info summary").click()
+            assert "matched cycles" in page.locator("#relay-info").inner_text()
+            assert page.locator("main").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+            if width in (1440, 390):
+                page.locator(".relays").first.screenshot(path=folder / f"relay-{width}.png")
+            page.locator("#relay-info summary").click()
+            assert "Grey idle" in page.locator("#plot").inner_text()
+            assert "Controlled heating" in page.locator("main").inner_text()
             for action in ["past", "future"]:
                 page.locator(f'[data-action="{action}"]').click()
                 if action == "past":

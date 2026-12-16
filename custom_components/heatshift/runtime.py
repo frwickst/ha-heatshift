@@ -18,6 +18,7 @@ from .cooling import Cooling, learn_cooling, prior_duty
 from .energy import daily, priced, projection, rating, sample_watts
 from .house import house
 from .inputs import backfill, policy, quote_map, read, supports, weather_points
+from .observer import Observer
 from .pause import Pause, capable
 from .planner import ACTIVE, MODES, make_slots, plan
 from .savings import readiness, review_required
@@ -109,6 +110,7 @@ class Zone(DataUpdateCoordinator):
         self.response_key = None
         self.cooling = Cooling()
         self.pause = Pause(self)
+        self.observer = Observer(self)
         self.validation = Validation()
         self.comparison_model = None
         self.closed = False
@@ -150,6 +152,7 @@ class Zone(DataUpdateCoordinator):
             self.master.zones.add(self)
 
     def show_disabled(self):
+        self.observer.stop()
         pending = self.owned or self.pause.record
         self.async_set_updated_data(
             {"status": "disabled · restoration pending" if pending else "disabled"}
@@ -188,6 +191,7 @@ class Zone(DataUpdateCoordinator):
                     "Local history unavailable. Learning from new observations", exc_info=True
                 )
         await self.tick(force=True)
+        self.observer.start()
 
     async def close(self, *_):
         async with self.lock:
@@ -195,6 +199,7 @@ class Zone(DataUpdateCoordinator):
             await self.release()
             if self.pause.record:
                 return False
+            self.observer.stop()
             self.closed = True
             self.master.zones.discard(self)
             if not self.master.zones and not house(self.hass).updating:
@@ -334,13 +339,25 @@ class Zone(DataUpdateCoordinator):
                     self.show_disabled()
                 return
             try:
-                await self.refresh_zone(when or dt_util.utcnow(), force)
+                stamp = when or dt_util.utcnow()
+                await self.refresh_zone(stamp, force)
             except Exception:
                 _LOGGER.exception("Zone processing failed, disarming")
                 self.armed = False
                 self.notice = "processing error"
                 self.async_set_updated_data({"status": "processing error"})
                 await self.release()
+            else:
+                # A partial/manual block must never enter a savings comparison.
+                ts = int(stamp.timestamp()) // 300 * 300
+                controls = self.observer.controls
+                for old in list(controls):
+                    if old < ts - 10800:
+                        del controls[old]
+                if not self.armed or self.data.get("status") not in ("controlling", "coasting"):
+                    controls.pop(ts, None)
+                elif not force and stamp.timestamp() - ts <= 25:
+                    controls[ts] = self.expected
 
     async def refresh_zone(self, when, force):
         ts = int(when.timestamp()) // 300 * 300

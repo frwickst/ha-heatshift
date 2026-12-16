@@ -4,8 +4,10 @@ import voluptuous as vol
 from homeassistant.components import panel_custom
 from homeassistant.components import websocket_api as ws
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
+from . import relay
 from .comparison import recorded, totals
 from .const import DOMAIN
 from .dashboard import dashboard
@@ -17,8 +19,9 @@ from .runtime import master
 from .thermal import number
 
 
-def history(rows, start, end, source, p):
-    samples = [interval(x, source, p) for x in rows if start <= x.ts < end]
+def history(rows, start, end, source, p, ledger=None):
+    ledger = ledger or {}
+    samples = [interval(x, source, p, ledger) for x in rows if start <= x.ts < end]
     totals = summary(samples, start, end)
     step = 900 if end - start <= 86400 else 10800 if end - start <= 7 * 86400 else 43200
     buckets = {}
@@ -35,6 +38,14 @@ def history(rows, start, end, source, p):
                 if values
                 else None
             )
+        observed = [ledger[t] for t in range(ts, ts + step, 300) if t in ledger]
+        if observed:
+            point.update(
+                runtime=sum(b["seconds"] for b in observed) / 60, tracked=5 * len(observed)
+            )
+            if step == 900:
+                point["runs"] = [run for b in observed for run in b["runs"]]
+                point["tracked_at"] = [t for t in range(ts, ts + step, 300) if t in ledger]
         result.append(point)
     return dict(points=result, totals=totals, step=step, start=start, end=end)
 
@@ -70,7 +81,11 @@ def detail(z):
         else None,
         cal=z.calibration,
         settings={k: z.cfg[k] for k in EDIT if k in z.cfg},
-        data=z.data,
+        data={**z.data, **z.observer.readings()},
+        relay=z.observer.live(),
+        relay_entity=er.async_get(z.hass).async_get_entity_id(
+            "sensor", DOMAIN, f"{z.entry.entry_id}_relay_w"
+        ),
         overrides=sorted(overrides(settings(z.entry))),
         step=policy(z.cfg, z.climate).step if z.climate else 0.5,
     )
@@ -106,12 +121,15 @@ async def overview(hass, connection, msg):
         p = Policy(**{k: z.cfg[k] for k in Policy.__dataclass_fields__ if k in z.cfg})
         view, rows = await dashboard(hass, shared, z, now, days, result["enabled"])
         result.update(view)
+        ledger = await z.work(z.db.relay_ledger, now - 86400 * days, now)
         result["history"] = await z.work(
-            history, rows, now - 86400 * days, now, rating(z.cfg, z.calibration), p
+            history, rows, now - 86400 * days, now, rating(z.cfg, z.calibration), p, ledger
         )
         graph = result["history"]
         pairs = await z.work(recorded, z.db, graph["start"], now)
         graph["comparison"] = totals(pairs)
+        graph["observed"] = relay.compare(pairs, ledger)
+        graph["relay"] = relay.period(ledger, graph["start"], now)
         # Bucket by quarter start. Never add overlapping full forecasts.
         grouped = {}
         for stamp, entry in pairs:
@@ -250,6 +268,6 @@ async def setup_panel(hass):
         "heatshift-panel",
         sidebar_title="HeatShift",
         sidebar_icon="mdi:heating-coil",
-        module_url="/heatshift-assets/heating-panel.js?v=1.8.0",
+        module_url="/heatshift-assets/heating-panel.js?v=1.9.0",
         require_admin=True,
     )

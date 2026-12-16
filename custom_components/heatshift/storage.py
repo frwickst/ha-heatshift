@@ -26,6 +26,8 @@ class Journal:
             db.executescript("""
               CREATE TABLE IF NOT EXISTS samples(ts INTEGER PRIMARY KEY,probe REAL,target REAL,
                 outside REAL,air REAL,demand REAL,watts REAL,price REAL,home INTEGER,load REAL,sun REAL);
+              CREATE TABLE IF NOT EXISTS relay_blocks(ts INTEGER PRIMARY KEY,detail TEXT);
+              CREATE TABLE IF NOT EXISTS relay_matches(ts INTEGER PRIMARY KEY,source TEXT,watts REAL);
               CREATE TABLE IF NOT EXISTS comparisons(ts INTEGER PRIMARY KEY,detail TEXT);
               CREATE TABLE IF NOT EXISTS paused(ts INTEGER PRIMARY KEY);
               CREATE TABLE IF NOT EXISTS record(name TEXT PRIMARY KEY, value TEXT);
@@ -79,7 +81,15 @@ class Journal:
                 ).fetchone()
                 is None
             ):
-                for table in ("samples", "decisions", "forecasts", "paused", "comparisons"):
+                for table in (
+                    "samples",
+                    "decisions",
+                    "forecasts",
+                    "paused",
+                    "comparisons",
+                    "relay_blocks",
+                    "relay_matches",
+                ):
                     db.execute(f"DELETE FROM {table} WHERE ts<?", (now - 400 * 86400,))
                 db.execute("INSERT OR REPLACE INTO record VALUES('prune',?)", (str(now),))
 
@@ -108,6 +118,59 @@ class Journal:
                     "SELECT * FROM samples WHERE ts BETWEEN ? AND ? ORDER BY ts", (start, now)
                 )
             ]
+
+    def relay_ledger(self, start, end):
+        with self.connect() as db:
+            return {
+                t: json.loads(d)
+                for t, d in db.execute(
+                    """SELECT ts,detail FROM relay_blocks WHERE ts>=? AND ts<?
+                   AND ts>coalesce((SELECT CAST(value AS INTEGER) FROM record WHERE name='since'),0)
+                   ORDER BY ts""",
+                    (start, end),
+                )
+            }
+
+    def relay_cycles(self, source, pairs, now):
+        with self.connect() as db:
+            db.executemany(
+                "INSERT OR IGNORE INTO relay_matches VALUES (?,?,?)",
+                [(t, source, w) for t, w in pairs],
+            )
+            return db.execute(
+                """SELECT ts,watts FROM relay_matches WHERE source=? AND ts BETWEEN ? AND ?
+                AND ts>coalesce((SELECT CAST(value AS INTEGER) FROM record WHERE name='since'),0)
+                ORDER BY ts DESC LIMIT 100""",
+                (source, now - 14 * 86400, now),
+            ).fetchall()[::-1]
+
+    def save_relay(self, blocks):
+        with self.connect() as db:
+            db.executemany(
+                "INSERT OR IGNORE INTO relay_blocks VALUES (?,?)",
+                [(t, json.dumps(d, allow_nan=False)) for t, d in blocks.items()],
+            )
+
+    def relay_periods(self, starts, end):
+        # Aggregate in SQLite instead of materialising a year of transitions.
+        with self.connect() as db:
+            return {
+                name: dict(
+                    zip(
+                        ("minutes", "runtime", "energy", "cost", "priced"),
+                        db.execute(
+                            """SELECT count(*)*5,sum(json_extract(detail,'$.seconds'))/60.0,
+                    sum(json_extract(detail,'$.energy')),sum(json_extract(detail,'$.cost')),
+                    count(json_extract(detail,'$.cost'))*5 FROM relay_blocks
+                    WHERE ts>=? AND ts<? AND ts>coalesce(
+                    (SELECT CAST(value AS INTEGER) FROM record WHERE name='since'),0)""",
+                            (start, end),
+                        ).fetchone(),
+                        strict=True,
+                    )
+                )
+                for name, start in starts.items()
+            }
 
     def remove(self):
         self.path.unlink(missing_ok=True)

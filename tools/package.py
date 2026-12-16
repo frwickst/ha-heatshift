@@ -25,6 +25,8 @@ RUNTIME = [
     "pause.py",
     "calibration.py",
     "energy.py",
+    "observer.py",
+    "relay.py",
     "panel.py",
     "static/heating-panel.js",
     "runtime.py",

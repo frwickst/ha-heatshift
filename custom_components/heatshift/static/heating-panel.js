@@ -99,6 +99,18 @@ main .box h3,main section{min-width:0;overflow-wrap:anywhere}
 @media(max-width:500px){.day-grid .box{padding:12px}.timing>.row{flex-wrap:wrap}.timing .tabs button{font-size:12px;padding:6px 8px}.period{font-size:12px;gap:4px}.hourly{height:90px}}
 @media(max-width:950px){.sep{display:none}.shell{grid-template-columns:minmax(0,1fr);gap:14px}.mobile{display:flex}.mobile select{flex:1;min-width:0;background:#191b1f}aside{display:none}header{margin-bottom:14px}}
 @media(max-width:600px){main{padding-top:10px}.box{padding:13px}.metrics,.explain{gap:7px}.explain{grid-template-columns:1fr}h1{font-size:19px}h2{font-size:24px}.row,header{gap:8px}.metrics{grid-template-columns:1fr 1fr}.metric:first-child{grid-column:span 2;display:grid;grid-template-columns:1fr auto;align-items:center}.metric:first-child strong{grid-row:span 2;margin:0;font-size:32px}.tag{font-size:10px}.tabs{width:100%}nav{gap:10px;margin-top:15px}.detail{display:grid;grid-template-columns:1fr 1fr;gap:6px}.detail .date{grid-column:span 2}button,a,select{padding:9px 10px}.tools{gap:6px}.tools h3{font-size:15px}p,small{font-size:12px}.tabs button{padding:7px 9px}.metric strong{font-size:23px}.metric{padding:11px}header a{font-size:13px}}
+.relays{margin:12px 0;container-type:inline-size}
+.relays .row{margin-bottom:8px;flex-wrap:wrap}
+.relayline{width:100%;display:grid;grid-template-columns:minmax(0,1.8fr) 1fr 1fr 1fr .9fr;gap:8px;align-items:center;text-align:right;font-size:13px;border:0;border-bottom:1px solid var(--border);padding:10px 0;background:none;border-radius:0}
+.relayline>:first-child{text-align:left;overflow-wrap:anywhere}
+.relayline[aria-pressed=true]>:first-child{color:var(--mint)}
+.relayline .lit{color:var(--ink)}
+.relayline small{font-size:12px}
+.relays p,.relays details{margin-top:10px}
+.relays summary{cursor:pointer;color:var(--mint);font-size:13px}
+.relay-detail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:12px}
+.relay-detail section{border-top:1px solid var(--border);padding-top:10px}
+@container(max-width:530px){.relayline{grid-template-columns:minmax(0,1.4fr) 1fr .9fr .9fr;gap:4px;font-size:12px}.relayline>:nth-child(2){display:none}.relay-detail{grid-template-columns:1fr}}
 @media(max-width:365px){.tools select{width:100%}.tag{letter-spacing:1px}.metric:first-child strong{font-size:26px}.row{flex-wrap:wrap}}`
 const html = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))
 const num=(v,n=1,unit="")=>Number.isFinite(v)?v.toFixed(n)+unit:"—"
@@ -139,7 +151,18 @@ class HeatShiftPanel extends HTMLElement{
    if(this.h)this.load(this.zone?.id)
  }
  disconnectedCallback(){clearInterval(this.timer);this.observer.disconnect();this.seq++}
- set hass(v){const init=!this.h;this.h=v;if(init&&this.isConnected)this.load()}
+ set hass(v){const init=!this.h;this.h=v;if(init&&this.isConnected)this.load()
+   if(!init&&this.r?.enabled){
+     for(const el of this.root.querySelectorAll("[data-relay]")){
+       const st=v.states?.[el.dataset.relay]
+       if(!st)continue
+       const w=Number(st.state),active=w>0
+       const label=active?"Heating":w===0?"Idle":"Unknown"
+       if(el.children[1].textContent!==label)el.children[1].textContent=label
+       el.children[2].textContent=num(w,0," W")
+       for(const i of [1,2])el.children[i].classList.toggle("lit",active)
+     }
+   }}
  async load(id){
   const n=++this.seq
   if(!this.zone)this.root.innerHTML=`<style>${css}</style><main>Reading local history…</main>`
@@ -404,7 +427,41 @@ class HeatShiftPanel extends HTMLElement{
  when(t,date=true,time=true){
    return new Date(t*1000).toLocaleString("en-GB",{timeZone:this.r.timezone,...(date?{day:"numeric",month:"short"}:{}),...(time?{hour:"2-digit",minute:"2-digit"}:{})})
  }
+ relayTable(z){
+  const zones=this.r.zones.filter(v=>v.relay?.state)
+  if(!this.r.enabled||!zones.length)return ""
+  const r=z.relay||{},cal=r.calibration,m=r.response||{},period=r.periods
+  const runtime=v=>Number.isFinite(v)?(v<60?num(v,1," min"):num(v/60,1," h")):"—"
+  return `<section class="box relays"><div class="row"><h3>Floor heating</h3><span class="tag">Today</span></div>
+    <div class="relayline"><small>Zone</small><small>Relay</small><small>Now</small><small>On time</small><small>Cost</small></div>
+    ${zones.map(v=>{
+      const a=v.relay,t=a.periods?.today,lit=a.watts>0?"lit":""
+      return `<button class="relayline" data-action="id-${html(v.id)}" data-relay="${html(v.relay_entity)}" aria-pressed="${v.id===z.id}"><span>${html(v.name)}</span><span class="${lit}">${html(a.state)}</span><span class="${lit}">${num(a.watts,0," W")}</span><span>${runtime(t?.runtime)}</span><span>${eur(t?.cost)}</span></button>`
+    }).join("")}
+    <p>Relay time × estimated load · Tracked intervals only. The history chart fills gaps with demand estimates when available.</p>
+    ${period?`<details id="relay-info" ${this.relayOpen?"open":""}><summary>${html(z.name)} · ${num(r.rated,0," W")} · ${runtime(period.today.priced)} priced</summary>
+      <div class="relay-detail"><section><div class="tag">Relay estimates</div>
+      ${[["Today","today"],["Month","month"],["Year","year"]].map(([label,key])=>`<p class="row"><span>${label}</span><span>${num(period[key].energy,2," kWh")} · ${eur(period[key].cost)}</span></p>`).join("")}
+      <p>${html(cal.confidence)} · ${cal.pairs} matched cycles${cal.watts?` · ${cal.watts} W from meter`:""}</p>
+      ${r.counter_delta!=null?`<p>Device counter · ${num(r.counter_delta,2," kWh")} in ${num(r.counter_hours,1," h")}${r.counter_estimate!=null?" · Relay "+num(r.counter_estimate,2," kWh"):""}. Reports may lag.</p>`:""}</section>
+      <section><div class="tag">Floor response · preview</div>
+      ${m.gain?`<p>${num(m.gain,2,"°C/kWh")} · ${num(m.delayed,0,"%")} delayed</p>
+        <p>Cooling ${num(m.cooling,2,"°C/h")} · Reserve ${num(m.reserve,2," kWh")}</p>
+        <p>${m.limit!=null?`Lower floor limit in about ${m.limit} min`:m.reserve!=null?"Above floor limit for the next 2 h":"Waiting for recent readings"}</p>`:
+        `<p>${m.windows??0} half-hour samples. Learning from heating and cooling. Estimates appear after a validation check.</p>`}
+        <p>For comparison only. Heating decisions are unchanged.</p></section></div></details>`:""}
+    </section>`
+ }
+ observed(o){
+  if(!o?.minutes)return ""
+  const gap=v=>Math.abs(v)<.005?"level":eur(Math.abs(v))+(v>0?" saved":" extra")
+  return `<div class="box relays"><div class="row"><h3>Controlled heating</h3><span class="tag">${num(o.minutes/60,2," h matched")}</span></div>
+    <p class="row"><b>HeatShift · relay estimate</b><strong class="orange">${eur(o.actual)}</strong></p>
+    ${[["Static",o.static,o.vs_static],["4 + 4 hours",o.timed,o.vs_timed]].map(([label,cost,diff])=>`<p class="row"><span>${label} · ${eur(cost)}</span><span class="${diff>=0?"mint":"orange"}">${gap(diff)}</span></p>`).join("")}
+    <p>Modeled alternatives use the same fully tracked, automatically controlled quarters. Manual and learning intervals are excluded.</p></div>`
+ }
  render(){
+  this.relayOpen=this.root.querySelector("#relay-info")?.open??this.relayOpen
   const {zones,history:h}=this.r,z=this.zone,f=this.future
   let header=`<style>${css}</style><main><header><button class="hamb" aria-label="Menu" data-action="menu">☰</button><h1>HeatShift</h1>${this.r.defaults?tab(this.preferences?"back":"settings",!!this.preferences,this.preferences?"Overview":"Settings"):`<a href="${manage}">Settings</a>`}<a href="/heatshift-assets/guide.html">Guide</a></header>`
   if(this.preferences&&this.r.defaults)return this.settingsPage(header)
@@ -414,7 +471,7 @@ class HeatShiftPanel extends HTMLElement{
   if(!z&&zones.length){this.root.innerHTML=header+`<p>Restart Home Assistant to finish updating HeatShift, then refresh this page.</p></main>`;return}
   if(!z){this.root.innerHTML=header+`<h2>Connect a thermostat</h2><p class="notice">Add a zone to start learning from local history.</p><a href="${add}">Add zone</a></main>`;return}
   const d=this.r.preview||z.data,s=z.settings,c=z.cal
-  header+=this.dayCards(d,z)
+  header+=this.dayCards(d,z)+this.relayTable(z)
   const reporting=zones.filter(item=>item.data.cost_today!=null)
   const total=reporting.length?reporting.reduce((sum,item)=>sum+item.data.cost_today,0):null
   const headroom=reporting.length?Math.min(...reporting.map(item=>item.data.coverage_today??0)):0
@@ -445,6 +502,7 @@ class HeatShiftPanel extends HTMLElement{
     <div class="box chart"><div class="tools"><h3>${f?"Planned heating":"Recorded history"}</h3><select id="metric" aria-label="Graph metric">${Object.entries(labels).filter(([v])=>v!=="plan_cost"||!f).map(([v,n])=>`<option value="${v}" ${v===this.metric?"selected":""}>${n}</option>`).join("")}</select></div>
     <p class="notice">${f?`15 min intervals · ${num(minutes,0," min")} outside range`:span+(this.r.recorder_history?" · Includes Recorder history":"")}</p>
     <div id="plot"></div><div class="detail" id="detail"></div></div>
+    ${!f?this.observed(h.observed):""}
     <div class="box compare"><div class="row"><h3>Cost comparison</h3><span class="tag">${f?"Forecast":num(comp.comparison_minutes/60,1," h matched")}</span></div>
     ${planned!=null?`<div style="display:grid;grid-template-columns:1fr auto auto;gap:8px 14px;align-items:center;margin:14px 0;font-size:13px;font-variant-numeric:tabular-nums">
     <small>Strategy</small><small style="text-align:right">Cost</small><small style="text-align:right">Plan difference</small>
@@ -474,7 +532,8 @@ class HeatShiftPanel extends HTMLElement{
     <p>2 h prediction error ${num(d.error,2,"°C")}</p>
     <details><summary>Learning progress</summary><p>${d.model_samples??0} training intervals · ${d.validation_count??0} validation windows. The probe needs 48 windows and a lower error than holding the last reading (${num(d.persistence,2,"°C")}).</p><p>${d.horizon??rows.length} price intervals available. Recommendations require eight or more.</p></details></div>
     <div class="box"><h3>${html(d.power_method||"Awaiting data")}${d.circuit_w?` · ${num(d.circuit_w,0," W")}`:""}</h3>
-    <p>${d.power_method==="Uncalibrated"?"Use Settings → Manage thermostats to check demand and power meters. Observation is required for automatic calibration.":`Costs use available readings and configured fees. ${f?"The comparison uses your normal targets, including setbacks. Savings are simulated.":"Gaps are excluded. History uses the current calibration and comfort limits."}`}</p>
+    ${d.power_method==="Relay estimate"?`<p>Live power uses the relay. The planner still uses its own demand model.</p>`:""}
+    <p>${d.power_method==="Uncalibrated"?"Use Settings → Manage thermostats to check demand and power meters. Observation is required for automatic calibration.":`Costs use available readings and configured fees. ${f?"The comparison uses your normal targets, including setbacks. Savings are simulated.":"Relay history keeps the load used at the time. Demand estimates use the current calibration. Unpriced gaps are excluded."}`}</p>
     ${c?`<details><summary>${c.hits} of ${c.tested} validation pulses matched</summary><p>${html(c.meter)} · ${c.period} s cycle · ×${num(c.scale,3)} demand. ${c.shifted} matches with demand shifted six hours.</p></details>`:""}
     </div></div>
     </section></div>
@@ -531,7 +590,7 @@ class HeatShiftPanel extends HTMLElement{
   const n=Math.min(r.length,this.step===900?(w>810?9:w>470?5:3):Math.max(3,Math.floor((w-left)/92)))
   for(let j=0;j<n;j++){
     const i=n===1?0:Math.floor(j*r.length/(n-1)),date=this.step>900
-    svg+=`<text x="${j===n-1?right:left+i*dx}" y="${h+23}" text-anchor="${j===0?"start":j===n-1?"end":"middle"}">${this.when(r[0].at+i*this.step,date,!date)}</text>`
+    svg+=`<text x="${j===n-1?right:left+i*dx}" y="${h+28}" text-anchor="${j===0?"start":j===n-1?"end":"middle"}">${this.when(r[0].at+i*this.step,date,!date)}</text>`
   }
   const colors=["#ff8b42","#8dc7b6","#bfc9ff"]
   series.forEach((key,j)=>{
@@ -549,9 +608,24 @@ class HeatShiftPanel extends HTMLElement{
    })
    if(line)svg+=`<path d="${line}" fill="none" stroke="${colors[j]}" stroke-width="2" ${key==="target"?'stroke-dasharray="5 4"':""}/>`
   })
+  const tracked=!this.future&&r.some(p=>p.tracked)
+  if(tracked){
+   const stripe=(x,width,c)=>`<rect x="${x}" width="${width}" y="${h+4}" height="6" fill="${c}"/>`
+   r.forEach((p,i)=>{
+    const start=left+i*dx,pos=t=>start+(t-p.at)*dx/this.step
+    if(!p.tracked)return
+    if(p.tracked_at){
+     for(const t of p.tracked_at)svg+=stripe(pos(t),dx/3,"#535963")
+     for(const [a,b] of p.runs)svg+=stripe(pos(a),pos(b)-pos(a),"#8dc7b6")
+    }else{
+     svg+=stripe(start,dx*p.tracked*60/this.step,"#535963")
+     svg+=stripe(start,dx*p.runtime*60/this.step,"#8dc7b6")
+    }
+   })
+  }
   const gaps=!this.future&&r.some(p=>p[k]==null)
   const legend=temp?["Probe","Target","Room air"]:compare?["Plan","Static","4 + 4"]:[]
-  box.innerHTML=`<svg tabindex="0" role="slider" aria-label="${labels[k]}" aria-valuemin="1" aria-valuemax="${r.length}" viewBox="0 0 ${w} ${h+38}">${svg}<path id="cursor" stroke="#f4f4f4" stroke-width="1.5"/></svg>${r.some(coast)?'<p style="color:#bfc9ff;padding-bottom:8px">━ '+(this.future?"Coast · heating off":"Pause recorded in interval")+"</p>":""}${gaps?'<p style="padding-bottom:8px">Shaded intervals have no readings.</p>':""}${legend.length?`<div class="pair" style="padding-bottom:10px;font-size:13px">${legend.map((name,j)=>r.some(p=>p[series[j]]!=null)?`<span style="color:${colors[j]}">━ ${name}</span>`:"").join("")}</div>`:""}`
+  box.innerHTML=`<svg tabindex="0" role="slider" aria-label="${labels[k]}" aria-valuemin="1" aria-valuemax="${r.length}" viewBox="0 0 ${w} ${h+38}">${svg}<path id="cursor" stroke="#f4f4f4" stroke-width="1.5"/></svg>${tracked?`<p><span class="mint">━ Heating</span> · Grey idle · Blank unknown${this.step>900?" · Share per interval":""}</p>`:""}${r.some(coast)?'<p style="color:#bfc9ff;padding-bottom:8px">━ '+(this.future?"Coast · heating off":"Pause recorded in interval")+"</p>":""}${gaps?'<p style="padding-bottom:8px">Shaded intervals have no readings.</p>':""}${legend.length?`<div class="pair" style="padding-bottom:10px;font-size:13px">${legend.map((name,j)=>r.some(p=>p[series[j]]!=null)?`<span style="color:${colors[j]}">━ ${name}</span>`:"").join("")}</div>`:""}`
   let index
   const chart=box.querySelector("svg")
   const show=i=>{
@@ -559,7 +633,7 @@ class HeatShiftPanel extends HTMLElement{
    const p=r[index]
    box.querySelector("#cursor").setAttribute("d",`M${x(index)} 8V${h}`)
    detail.innerHTML=`<b class="date">${this.when(p.at)} – ${this.when(p.at+this.step,false)}</b>`+
-    [["Cost",num(p.cost,3," €")],["Energy",num(p.energy,3," kWh")],["Price",num(p.price,2," c/kWh")],["Probe",num(p.probe,1,"°")],["Target",p.phase==="Coast"?"Off":num(p.target,1,"°")],...(p.phase?[["Plan",html(p.phase)]]:p.pause_minutes?[["Paused",num(p.pause_minutes,0," min")]]:[]),...(p.air!=null?[["Air",num(p.air,1,"°")]]:[]),["Outside",num(p.outside,0," min")],...(p.room_min!=null?[["Room limits",num(p.room_min)+"–"+num(p.room_max)+"°C"]]:[]),...(compare?[["Static",num(p.static_cost,3," €")],["4 + 4",num(p.timed_cost,3," €")],["Integration",num(p.plan_cost,3," €")]]:[])].map(([key,v])=>`<span>${key} <b>${v}</b></span>`).join("")
+    [...(tracked?[["Heating",num(p.runtime,1," min")],["Tracked",num(p.tracked,0," min")]]:[]),["Cost",num(p.cost,3," €")],["Energy",num(p.energy,3," kWh")],["Price",num(p.price,2," c/kWh")],["Probe",num(p.probe,1,"°")],["Target",p.phase==="Coast"?"Off":num(p.target,1,"°")],...(p.phase?[["Plan",html(p.phase)]]:p.pause_minutes?[["Paused",num(p.pause_minutes,0," min")]]:[]),...(p.air!=null?[["Air",num(p.air,1,"°")]]:[]),["Outside",num(p.outside,0," min")],...(p.room_min!=null?[["Room limits",num(p.room_min)+"–"+num(p.room_max)+"°C"]]:[]),...(compare?[["Static",num(p.static_cost,3," €")],["4 + 4",num(p.timed_cost,3," €")],["Integration",num(p.plan_cost,3," €")]]:[])].map(([key,v])=>`<span>${key} <b>${v}</b></span>`).join("")
    chart.setAttribute("aria-valuenow",index+1)
    chart.setAttribute("aria-valuetext",detail.innerText)
   }

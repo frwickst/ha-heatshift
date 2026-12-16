@@ -5,7 +5,37 @@ from homeassistant.const import EntityCategory
 
 from .entity import ZoneEntity
 
+RELAY = {
+    "relay_state": ("Relay activity", None),
+    "relay_w": ("Relay power estimate", "W"),
+    "relay_rating": ("Relay load rating", "W"),
+    "relay_pairs": ("Matched power cycles", None),
+    "relay_minutes": ("Controlled minutes compared today", "min"),
+    "relay_actual": ("Controlled relay cost today", "EUR"),
+    "relay_static": ("Matching static cost today", "EUR"),
+    "relay_timed": ("Matching four plus four cost today", "EUR"),
+    "relay_vs_static": ("Relay saving versus static today", "EUR"),
+    "relay_vs_timed": ("Relay saving versus four plus four today", "EUR"),
+    "relay_gain": ("Observed floor response", "°C/kWh"),
+    "relay_delayed": ("Delayed heat fraction", "%"),
+    "relay_cooling": ("Floor cooling rate", "°C/h"),
+    "relay_reserve": ("Estimated floor reserve", "kWh"),
+    "relay_limit": ("Estimated floor limit in", "min"),
+    **{
+        f"relay_{key}_{period}": (f"Relay {name} {label}", unit)
+        for period, label in [("today", "today"), ("month", "this month"), ("year", "this year")]
+        for key, name, unit in [
+            ("energy", "energy", "kWh"),
+            ("runtime", "run time", "min"),
+            ("cost", "cost", "EUR"),
+            ("minutes", "coverage", "min"),
+            ("priced", "priced coverage", "min"),
+        ]
+    },
+}
+
 METRICS = {
+    **RELAY,
     "status": ("Status", None),
     "action": ("Strategy", None),
     "target": ("Recommended target", "°C"),
@@ -96,6 +126,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
     cfg = entry.runtime_data.cfg
 
     def enabled(key):
+        if key in RELAY:
+            return cfg["kind"] == "floor" and not cfg.get("meter")
         if key.startswith("air") and key != "air_limit_in":
             return bool(cfg.get("air"))
         if key == "stored":
@@ -117,10 +149,10 @@ class Reading(ZoneEntity, SensorEntity):
         self._attr_native_unit_of_measurement = unit
         if key in ("pause_start", "resume_at"):
             self._attr_device_class = "timestamp"
-        if unit and not key.endswith("_today"):
+        if unit and not key.endswith("_today") and key not in RELAY:
             self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_icon = "mdi:chart-line" if unit else "mdi:home-thermometer-outline"
-        if key in (
+        if key in RELAY or key in (
             "error",
             "air_error",
             "persistence",
@@ -134,6 +166,16 @@ class Reading(ZoneEntity, SensorEntity):
     @property
     def native_value(self):
         value = self.coordinator.data.get(self.key)
+        if self.key in RELAY or self.key in (
+            "power_method",
+            "circuit_w",
+            "heating_w",
+            "cost_rate",
+            "energy_today",
+            "cost_today",
+            "coverage_today",
+        ):
+            value = self.coordinator.observer.readings().get(self.key, value)
         if value is not None and self.key in ("pause_start", "resume_at"):
             from datetime import UTC, datetime
 
