@@ -2,7 +2,9 @@
 
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.const import EntityCategory
+from homeassistant.helpers import entity_registry as er
 
+from .const import DOMAIN
 from .entity import ZoneEntity
 
 RELAY = {
@@ -13,9 +15,7 @@ RELAY = {
     "relay_minutes": ("Controlled minutes compared today", "min"),
     "relay_actual": ("Controlled relay cost today", "EUR"),
     "relay_static": ("Matching static cost today", "EUR"),
-    "relay_timed": ("Matching four plus four cost today", "EUR"),
     "relay_vs_static": ("Relay saving versus static today", "EUR"),
-    "relay_vs_timed": ("Relay saving versus four plus four today", "EUR"),
     "relay_gain": ("Observed floor response", "°C/kWh"),
     "relay_delayed": ("Delayed heat fraction", "%"),
     "relay_cooling": ("Floor cooling rate", "°C/h"),
@@ -85,14 +85,10 @@ METRICS = {
     "outside_forecast": ("Forecast outside comfort", "min"),
     "cost": ("Forecast heating cost", "EUR"),
     "static_cost": ("Forecast static cost", "EUR"),
-    "timed_cost": ("Forecast four plus four cost", "EUR"),
     "vs_static": ("Forecast saving versus static", "EUR"),
-    "vs_timed": ("Forecast saving versus four plus four", "EUR"),
     "static_cost_today": ("Modeled static cost today", "EUR"),
-    "timed_cost_today": ("Modeled four plus four cost today", "EUR"),
     "plan_cost_today": ("Modeled plan cost today", "EUR"),
     "vs_static_today": ("Modeled saving versus static today", "EUR"),
-    "vs_timed_today": ("Modeled saving versus four plus four today", "EUR"),
     "comparison_minutes_today": ("Compared today", "min"),
     "baseline_cost": ("Forecast usual cost", "EUR"),
     "usual": ("Usual target", "°C"),
@@ -123,6 +119,20 @@ METRICS = {
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
+    # Retire only our discontinued forecast sensors. Preserve the journal and other entities.
+    registry = er.async_get(hass)
+    for key in (
+        "timed_cost",
+        "vs_timed",
+        "timed_cost_today",
+        "vs_timed_today",
+        "relay_timed",
+        "relay_vs_timed",
+    ):
+        uid = f"{entry.entry_id}_{key}"
+        eid = registry.async_get_entity_id("sensor", DOMAIN, uid)
+        if eid and registry.async_get(eid).config_entry_id == entry.entry_id:
+            registry.async_remove(eid)
     cfg = entry.runtime_data.cfg
 
     def enabled(key):

@@ -566,7 +566,6 @@ class Zone(DataUpdateCoordinator):
             self.forecast,
             obs.home is False,
             guard,
-            limit_slots=196 if preview else 96,
         )
         if cfg["night_drop"]:
             slots = [
@@ -704,7 +703,6 @@ class Zone(DataUpdateCoordinator):
             if preview:
                 data["published_quarters"] = len(slots)
                 decision = await self.work(tariff.preview, model, state, slots, pol, self.response)
-                slots = slots[:96]
             else:
                 decision = await self.work(
                     plan, model, state, slots, pol, profile, obs.target, hold
@@ -739,8 +737,7 @@ class Zone(DataUpdateCoordinator):
             data["phase"] = data["schedule"][0]["phase"]
             self.comparison_model = model
             if model.kw and "cost" in data:
-                timing = comparison.offsets(quotes, self.tz)
-                comparison.forecast(model, state, slots, pol, data, timing)
+                comparison.forecast(model, state, slots, pol, data)
             if profile == "savings" and review_required(pol, obs, decision):
                 if self.armed:
                     await self.suspend("review room limits")
@@ -763,7 +760,7 @@ class Zone(DataUpdateCoordinator):
             if (
                 ts == start
                 and data.get("target") is not None
-                and "timed_target" in data["schedule"][0]
+                and "static_cost" in data["schedule"][0]
             ):
                 await self.save_comparison(
                     ts, state, slots[0], pol.base, data["schedule"][0], profile, decision.states[0]
@@ -785,16 +782,14 @@ class Zone(DataUpdateCoordinator):
         result = comparison.totals(await self.work(comparison.recorded, self.db, day, ts))
         for k in (
             "static_cost",
-            "timed_cost",
             "plan_cost",
             "vs_static",
-            "vs_timed",
             "comparison_minutes",
         ):
             data[k + "_today"] = result.get(k)
 
     async def save_comparison(self, ts, state, slot, base, row, mode, after):
-        if self.comparison_model and "timed_target" in row:
+        if self.comparison_model and "static_cost" in row:
             await self.work(
                 comparison.record,
                 self.db,

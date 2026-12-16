@@ -72,6 +72,17 @@ def check(directory):
             assert page.locator(".plot").evaluate("n=>n.scrollWidth<=n.clientWidth+1")
             if width == 512:
                 card.screenshot(path=str(directory / "card.png"))
+        page.evaluate(
+            """a=>{
+            const start=a.schedule[0].at
+            a.schedule=Array.from({length:192},(_,i)=>({...a.schedule[0],at:start+900*i,target:a.base}))
+            document.querySelector("heatshift-card").hass={config:{time_zone:"Europe/Helsinki"},states:{"sensor.test":{attributes:a}}}
+        }""",
+            data,
+        )
+        page.set_viewport_size({"width": 320, "height": 520})
+        assert page.locator(".bar").count() == 192
+        assert page.locator(".plot").evaluate("n=>n.scrollWidth<=n.clientWidth+1")
         # Synthetic coast overlay, independent of the recorded schedule.
         data["schedule"][0]["phase"] = "Coast"
         page.evaluate(

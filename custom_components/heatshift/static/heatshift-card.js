@@ -22,7 +22,7 @@ class HeatShiftCard extends HTMLElement {
     this.previous = entity;
     const a = entity?.attributes ?? {};
     const plan = Array.isArray(a.schedule) ? a.schedule.filter(s =>
-      [s.at,s.price,s.target,s.probe].every(Number.isFinite)).slice(0,96) : [];
+      [s.at,s.price,s.target,s.probe].every(Number.isFinite)).slice(0,192) : [];
     const el = (parent, tag, cls, content) => {
       const n = document.createElement(tag);
       if (cls) n.className = cls;
@@ -44,7 +44,7 @@ class HeatShiftCard extends HTMLElement {
       .number{font:500 clamp(20px,6.2cqw,26px)/1.45 var(--primary-font-family,system-ui);font-variant-numeric:tabular-nums}
       .accent,.up{color:var(--heatshift-accent,#ff8739)}
       .down{color:var(--heatshift-cool,#79b6a4)}
-      .plot{height:94px;display:grid;gap:1px;align-items:end;position:relative;margin:25px 0 6px}
+      .plot{height:94px;display:grid;gap:min(1px,.17cqw);align-items:end;position:relative;margin:25px 0 6px}
       .bar{position:relative;background:currentColor;opacity:.92;min-height:1px}
       .run{position:absolute;top:-21px;line-height:16px;text-align:center;border-bottom:1.5px solid currentColor;font-size:14px;font-weight:600;white-space:nowrap;display:flex;justify-content:center}
       .flat{color:var(--secondary-text-color,#989fab);opacity:.55}
@@ -71,13 +71,14 @@ class HeatShiftCard extends HTMLElement {
     }
     if (plan.length) {
       const row = el(card,"div","row");
-      el(row,"label","","Price · c/kWh");
+      el(row,"label","","Price · c/kWh · "+plan.length/4+" h");
       const key = el(row,"div");
       const values = plan.map(s=>s.price);
       el(key,"span","",Math.min(...values).toFixed(1)+" – "+Math.max(...values).toFixed(1));
       const chart = el(card,"div","plot");
       chart.style.gridTemplateColumns="repeat("+plan.length+",minmax(0,1fr))";
       const top=Math.max(.1,...plan.map(s=>s.price)),bottom=Math.min(0,...plan.map(s=>s.price));
+      const day = t => new Date(t*1000).toLocaleDateString("en-GB",{day:"numeric",month:"short",timeZone:hass.config?.time_zone});
       const hour = t => new Date(t*1000).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:hass.config?.time_zone});
       chart.setAttribute("role","img");
       chart.setAttribute("aria-label","Electricity price and proposed heating adjustments, one bar every 15 minutes");
@@ -87,7 +88,7 @@ class HeatShiftCard extends HTMLElement {
         const bar=el(chart,"div","bar "+(slot.phase==="Coast"?"down":slot.target>a.base?"up":slot.target<a.base?"down":"flat"));
         bar.style.height=Math.max(1,100*Math.abs(slot.price)/(top-bottom))+"%";
         bar.style.bottom=100*(Math.min(0,slot.price)-bottom)/(top-bottom)+"%";
-        bar.title=hour(slot.at)+" · "+slot.price.toFixed(2)+" c/kWh · "+display(slot);
+        bar.title=day(slot.at)+" "+hour(slot.at)+" · "+slot.price.toFixed(2)+" c/kWh · "+display(slot);
       }
       for(let i=0;i<plan.length;){
         const direction = directionOf(plan[i]);
@@ -101,12 +102,17 @@ class HeatShiftCard extends HTMLElement {
         i=j;
       }
       const axis=el(card,"div","axis");
-      for (let i=0;i<5;i++) el(axis,"span","",hour(plan[0].at+Math.round(plan.length*i/4)*900));
+      for (let i=0;i<5;i++) {
+        const at=plan[0].at+Math.round(plan.length*i/4)*900;
+        const tick=el(axis,"span","",hour(at));
+        el(tick,"br");
+        el(tick,"span","",day(at));
+      }
       const footer=el(card,"footer");
       const next=plan.find(s=>display(s)!==display(plan[0]));
       const reason=a.action || "Forecast";
       el(footer,"span","",reason.charAt(0).toUpperCase()+reason.slice(1));
-      if (next) el(footer,"span","","Next "+hour(next.at)+" · "+display(next));
+      if (next) el(footer,"span","","Next "+day(next.at)+" "+hour(next.at)+" · "+display(next));
     } else {
       el(card,"p","",entity?"Recommendations appear when temperatures, prices and validation are available.":"Select the zone’s Recommended target sensor.");
     }

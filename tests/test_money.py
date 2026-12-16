@@ -97,15 +97,16 @@ async def test_panel_and_tuning():
             {"unit_of_measurement": "c/kWh", "raw_today": stamps(midnight, [1, 5, 12, 8] * 78)},
         )
         await z.tick(dt_util.utc_from_timestamp(now), force=True)
-        assert z.data["vs_timed"] == pytest.approx(z.data["timed_cost"] - z.data["cost"])
+        assert z.data["vs_static"] == pytest.approx(z.data["static_cost"] - z.data["cost"])
         assert z.data["static_cost"] == pytest.approx(z.data["baseline_cost"])
-        assert all("timed_cost" in r for r in z.data["schedule"])
+        assert len(z.data["schedule"]) == 192
+        assert all(
+            "static_cost" in r and "timed_target" not in r and "timed_cost" not in r
+            for r in z.data["schedule"]
+        )
         from .test_lab import entity
 
-        assert (
-            hass.states.get(entity(hass, "sensor", "Forecast four plus four cost")).state
-            != "unknown"
-        )
+        assert hass.states.get(entity(hass, "sensor", "Forecast static cost")).state != "unknown"
         assert not writes
         from homeassistant.exceptions import Unauthorized
 
@@ -126,5 +127,16 @@ async def test_panel_and_tuning():
         assert await edit(spread=7) is True
         assert "error" in await edit(spread=8)
         assert entry.options["spread"] == 7 and not writes
+        from homeassistant.helpers import entity_registry as er
+
+        registry = er.async_get(hass)
+        old = registry.async_get_or_create(
+            "sensor", "heatshift", entry.entry_id + "_timed_cost", config_entry=entry
+        )
+        keep = registry.async_get_or_create(
+            "sensor", "heatshift", entry.entry_id + "_unrelated", config_entry=entry
+        )
         await hass.config_entries.async_reload(entry.entry_id)
+        assert registry.async_get(old.entity_id) is None
+        assert registry.async_get(keep.entity_id) is not None
         assert entry.runtime_data.cfg["spread"] == 7 and not entry.runtime_data.armed and not writes

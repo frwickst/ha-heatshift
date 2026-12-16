@@ -139,22 +139,20 @@ def blocks(events, start, end, samples, watts, controls, targets, stale=10800):
 
 
 def compare(pairs, ledger):
-    """Both alternatives must cover exactly the same controlled, relay-priced quarters."""
+    """Match the usual target to controlled, relay-priced quarters."""
     clean = []
     for stamp, row in pairs:
         parts = [ledger.get(t) for t in range(stamp, stamp + 900, 300)]
         if all(p and p["supervised"] and p["cost"] is not None for p in parts):
-            clean.append((row["static"], row["timed"], sum(p["cost"] for p in parts)))
+            clean.append((row["static"], sum(p["cost"] for p in parts)))
     if not clean:
         return {"minutes": 0}
-    static, timed, actual = map(sum, zip(*clean, strict=True))
+    static, actual = map(sum, zip(*clean, strict=True))
     return dict(
         minutes=len(clean) * 15,
         static=static,
-        timed=timed,
         actual=actual,
         vs_static=static - actual,
-        vs_timed=timed - actual,
     )
 
 

@@ -147,16 +147,29 @@ def prices(attrs, unit, fee=0.0):
     return {t: v for t, v in result.items() if v is not None}
 
 
-def make_slots(start, quotes, outside, tz, forecast=None, away=False, guard=False, limit_slots=96):
+FORECAST_QUARTERS = 48 * 3600 // STEP
+
+
+def make_slots(
+    start,
+    quotes,
+    outside,
+    tz,
+    forecast=None,
+    away=False,
+    guard=False,
+    limit_slots=FORECAST_QUARTERS,
+):
     slots = []
     days = {}
     for stamp, price in quotes.items():
-        days.setdefault(datetime.fromtimestamp(stamp, tz).date(), []).append(price)
+        if price is not None:
+            days.setdefault(datetime.fromtimestamp(stamp, tz).date(), []).append(price)
     averages = {day: sum(series) / len(series) for day, series in days.items()}
     conditions = sorted((ts, o, s) for ts, (o, s) in (forecast or {}).items() if o is not None)
     for i in range(limit_slots):
         t = start + i * STEP
-        if t not in quotes:
+        if quotes.get(t) is None:
             break
         temp, sun = outside, 0.0
         for ts, o, s in conditions:

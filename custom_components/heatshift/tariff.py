@@ -184,20 +184,19 @@ def check(p, model, obs):
 
 
 def preview(model, initial, slots, p, response):
-    """Price all available quarters, compare the next 24h using the common predictor."""
+    """Project the entire supplied horizon with the common predictor."""
     policy = solve(response, slots, p)
-    horizon = slots[:96]
-    usual = [base_for(p, x, "tariff") for x in horizon]
+    usual = [base_for(p, x, "tariff") for x in slots]
     path = []
     state = initial
-    for x, base in zip(horizon, usual, strict=True):
+    for x, base in zip(slots, usual, strict=True):
         target = choose(policy[x.ts], state, p, x)
         if x.away or x.setback:
             target = min(base, target)
         path.append(target)
         state = model.advance(state, target, x.outside, x.sun)
-    states, effort, cost = simulate(model, initial, horizon, path)
-    _, baseline, base_cost = simulate(model, initial, horizon, usual)
+    states, effort, cost = simulate(model, initial, slots, path)
+    _, baseline, base_cost = simulate(model, initial, slots, usual)
     return Decision(
         path[0], "tariff preview", tuple(path), states, effort, baseline, cost, base_cost, None
     )

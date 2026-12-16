@@ -11,13 +11,13 @@ from pathlib import Path
 from statistics import fmean, linear_regression, mean
 from zoneinfo import ZoneInfo
 
-from custom_components.heatshift.comparison import offsets
 from custom_components.heatshift.energy import priced
 from custom_components.heatshift.planner import Policy, Slot, plan
 from custom_components.heatshift.savings import review_required
 from custom_components.heatshift.tariff import choose, identify_response, opportunity, solve
 from custom_components.heatshift.thermal import State, fit, limit, quarters
 from tools.replay import load
+from tools.winter_reference import offsets
 
 TZ = ZoneInfo("Europe/Helsinki")
 PRIMARY = ("static", "timed", "integration")

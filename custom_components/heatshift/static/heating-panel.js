@@ -91,12 +91,16 @@ main .box h3,main section{min-width:0;overflow-wrap:anywhere}
 .day-grid .gap{background:repeating-linear-gradient(130deg,transparent 0 4px,#33363b 4px 6px)}
 .hour:hover,.hour:focus{outline:1px solid white}.inspect{padding:9px 0;color:#ddd;border-top:1px solid var(--border)}
 .axis{margin:4px 0 10px}.axis small{font-size:11px}
-.price-strip{height:54px;gap:1px;margin-top:10px}.price-strip i{position:relative}.price-strip .up{background:var(--mint)}.price-strip .down{background:var(--ink)}.here{outline:1px solid white}
+.price-strip{height:68px;gap:1px;margin-top:10px}.price-strip i{position:relative}.price-strip .up{background:var(--mint)}.price-strip .down{background:var(--ink)}.here{outline:1px solid white}
 .period{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;font-size:13px;gap:8px;padding:4px 0}
 .period b{font-weight:500;text-align:right}.current{background:#ffffff0b;box-shadow:-5px 0 var(--ink)}
 .plan-title{border-top:1px solid var(--border);margin-top:11px;padding-top:12px}
-.timing .tabs{width:auto}.timing .tabs button{padding:7px 10px}
-@media(max-width:500px){.day-grid .box{padding:12px}.timing>.row{flex-wrap:wrap}.timing .tabs button{font-size:12px;padding:6px 8px}.period{font-size:12px;gap:4px}.hourly{height:90px}}
+.timing{container-type:inline-size}@container(max-width:440px){.price-strip.dense{gap:0}.price-strip.dense i:nth-child(4n){box-shadow:inset -1px 0 #191b1f80}}.price-strip .pause{background:#bfc9ff}
+.timing .axis small{text-align:center}.timing .axis{gap:2px}
+.timing .period{grid-template-columns:1fr minmax(0,2fr) 1fr}.period span:nth-child(2){text-align:center}.period span span{display:inline-block}
+.period .up{color:var(--mint)}.period .down{color:var(--ink)}.period .pause{color:#bfc9ff}
+.timing .plan-title{margin-bottom:6px}.timing .tag{white-space:nowrap}
+@media(max-width:500px){.day-grid .box{padding:12px}.timing>.row{flex-wrap:wrap}.period{font-size:12px;gap:4px}.hourly{height:90px}}
 @media(max-width:950px){.sep{display:none}.shell{grid-template-columns:minmax(0,1fr);gap:14px}.mobile{display:flex}.mobile select{flex:1;min-width:0;background:#191b1f}aside{display:none}header{margin-bottom:14px}}
 @media(max-width:600px){main{padding-top:10px}.box{padding:13px}.metrics,.explain{gap:7px}.explain{grid-template-columns:1fr}h1{font-size:19px}h2{font-size:24px}.row,header{gap:8px}.metrics{grid-template-columns:1fr 1fr}.metric:first-child{grid-column:span 2;display:grid;grid-template-columns:1fr auto;align-items:center}.metric:first-child strong{grid-row:span 2;margin:0;font-size:32px}.tag{font-size:10px}.tabs{width:100%}nav{gap:10px;margin-top:15px}.detail{display:grid;grid-template-columns:1fr 1fr;gap:6px}.detail .date{grid-column:span 2}button,a,select{padding:9px 10px}.tools{gap:6px}.tools h3{font-size:15px}p,small{font-size:12px}.tabs button{padding:7px 9px}.metric strong{font-size:23px}.metric{padding:11px}header a{font-size:13px}}
 .relays{margin:12px 0;container-type:inline-size}
@@ -216,7 +220,6 @@ class HeatShiftPanel extends HTMLElement{
      form.dispatchEvent(new Event("input"))
      return
    }
-   if(a==="today"||a==="tomorrow"){this.scheduleDay=a==="today"?0:1;this.render();return}
    if(a.startsWith("source-"))return this.pickSource(a.slice(7))
    if(a==="menu")this.dispatchEvent(new CustomEvent("hass-toggle-menu",{bubbles:true,composed:true}))
    if(a==="retry")this.load()
@@ -248,7 +251,7 @@ class HeatShiftPanel extends HTMLElement{
      <section class="box"><h3>Price peaks</h3><p>Allow cooler rooms only when the extra saving per zone covers reheating.</p>
      ${line("peak_margin","Above daily average","c/kWh")}${line("mild_min","Mild minimum","°C")}${line("mild_eur","Mild saving required","€")}${line("deep_min","Deep minimum","°C")}${line("deep_eur","Deep saving required","€")}
      </section>
-     <section class="box"><h3>Price and timing</h3><p>Include only fees missing from the price source. The 4 + 4 reference stays fixed.</p>
+     <section class="box"><h3>Price and timing</h3><p>Include only fees missing from the price source.</p>
      ${line("fee","Extra variable fee","c/kWh")}${line("spread","Minimum price spread","c/kWh")}${line("minimum","Hold between changes","× 15 min",1)}${line("no_late_boost","Skip boosts from 23:00")}
      </section>
      <section class="box"><h3>Night and away</h3><p>Local hours from 0 to 23. A reduction of zero keeps the usual temperature.</p>
@@ -286,9 +289,10 @@ class HeatShiftPanel extends HTMLElement{
    }
  }
  dayCards(d,z){
-   const el=this.r.electricity,days=this.r.prices
-   if(!el||!days)return ""
+   const el=this.r.electricity
+   if(!el)return ""
    const now=this.r.now
+   const maxHour=el.hours.filter(h=>!h.missing).sort((a,b)=>b.actual+b.forecast-a.actual-a.forecast)[0]
    const powerMax=Math.max(.01,...el.hours.map(h=>h.actual+h.forecast))
    const clock=t=>this.when(t,false)
    const energy=v=>num(v,1," kWh")
@@ -297,39 +301,52 @@ class HeatShiftPanel extends HTMLElement{
      return `<span class="hour ${h.missing?"gap":""}" tabindex="0" aria-label="${title}" title="${title}"><i style="height:${100*h.actual/powerMax}%"></i><i style="height:${100*h.forecast/powerMax}%"></i></span>`
    }).join("")
    const axis=slots=>`<div class="row axis">${[0,.25,.5,.75].map(x=>`<small>${clock(slots[Math.round(x*slots.length)].at)}</small>`).join("")}<small>24:00</small></div>`
-   const future=this.scheduleDay||0,slots=days[future]
-   const timed=slots.every(p=>p.offset!=null)
-   const high=Math.max(0,...slots.map(p=>p.price||0)),low=Math.min(0,...slots.map(p=>p.price||0))
-   const range=high-low||1
-   const maxHour=el.hours.filter(h=>!h.missing).sort((a,b)=>b.actual+b.forecast-a.actual-a.forecast)[0]
-   const temps=new Map((d.schedule||[]).map(r=>[r.at,r]))
-   const row=(at,offset,coast=false)=>({at,offset,coast})
-   const plan=slots.filter(p=>temps.has(p.at)).map(p=>{
-     const r=temps.get(p.at)
-     return row(p.at,r.target-z.settings.base,r.phase==="Coast")
-   })
-   const windows=(points,base)=>{
-     const groups=[]
-     for(const p of points){
-       if(!p.coast&&!p.offset)continue
-       const last=groups.at(-1)
-       if(last&&last.end===p.at&&last.offset===p.offset&&last.coast===p.coast)last.end+=900
-       else groups.push({...p,end:p.at+900})
+   const plan=d.schedule||[]
+   const base=z.settings.base
+   const target=p=>p.phase==="Coast"?"Off":num(p.target,1,"°C")
+   const type=p=>p.phase==="Coast"?"pause":p.target>base?"up":p.target<base?"down":"flat"
+   const duration=plan.length/4
+   const heading=!this.r.enabled?"Preview":z.resuming?"Resuming":z.armed?"Automatic":d.status==="learning"?"Learning":"Advisory"
+   const summary=`<div class="row"><h3>Heating forecast · ${html(z.name)}</h3><span class="tag">${heading}</span></div>`
+   const forecast=()=>{
+     if(!plan.length){
+       const observed=d.observed_target
+       const waiting=d.status==="learning"?"Learning how this zone responds to heating. A forecast will appear once the model is validated.":html(d.status||"Waiting for a forecast")
+       return `<p>${waiting}</p>${Number.isFinite(observed)?`<div class="row plan-title"><small>Thermostat target</small><b>${num(observed,1,"°C")}</b></div>`:""}`
      }
-     return groups.map(g=>{
-       const active=g.at<=now&&now<g.end
-       const label=g.coast?"Ⅱ Pause":g.offset>0?"↑ Boost":"↓ Setback"
-       const target=g.coast?"Off":base!=null?num(base+g.offset,1,"°C"):(g.offset>0?"+":"")+num(g.offset,1,"°C")
-       const end=g.end===slots.at(-1).at+900?"24:00":clock(g.end)
-       return `<div class="period ${active?"current":""}"><span class="${g.coast?"":g.offset>0?"mint":"orange"}">${label}</span><span>${clock(g.at)} – ${end}</span><b>${target}</b></div>`
-     }).join("")||"<p>No changes in the available intervals.</p>"
+     const start=plan[0].at,end=plan.at(-1).at+900
+     const values=plan.map(p=>p.price).filter(Number.isFinite)
+     const high=Math.max(0,...values),low=Math.min(0,...values),range=high-low||1
+     const bars=plan.map(p=>{
+       const title=this.when(p.at)+" · "+num(p.price,2," c/kWh")+" · "+target(p)
+       const pos=Number.isFinite(p.price)?`bottom:${100*(Math.min(0,p.price)-low)/range}%;height:${Math.max(2,100*Math.abs(p.price)/range)}%`:"height:100%"
+       return `<i title="${title}" class="${p.price==null?"gap":type(p)} ${now>=p.at&&now<p.at+900?"here":""}" style="${pos}"></i>`
+     }).join("")
+     const ticks=[0,.25,.5,.75,1].map(f=>{
+       const at=start+Math.round(plan.length*f)*900
+       return `<small>${clock(at)}<br>${this.when(at,true,false)}</small>`
+     }).join("")
+     const changes=[]
+     for(const p of plan){
+       if(type(p)==="flat")continue
+       const last=changes.at(-1)
+       if(last&&last.end===p.at&&last.target===p.target&&type(last)===type(p))last.end+=900
+       else changes.push({...p,end:p.at+900})
+     }
+     const period=p=>{
+       const label={up:"↑ Boost",down:"↓ Setback",pause:"Ⅱ Pause"}[type(p)]
+       const active=p.at<=now&&now<p.end
+       const same=this.when(p.at,true,false)===this.when(p.end,true,false)
+       const stop=same?clock(p.end):clock(p.end)==="00:00"&&p.end-p.at<=86400?"24:00":this.when(p.end)
+       return `<div class="period ${active?"current":""}"><span class="${type(p)}">${label}</span><span>${this.when(p.at,true,false)} <span>${clock(p.at)} – ${stop}</span></span><b>${target(p)}</b></div>`
+     }
+     return `<div class="consumption"><div><small>Forecast</small><strong>${duration} h</strong></div><div><small>Heating</small><strong>${energy(d.energy)}</strong></div><div><small>Est. cost</small><strong class="orange">${relayCost(d.cost)}</strong></div></div>
+       <div class="row"><small>Price · 15 min</small><small>${values.length?num(Math.min(...values))+" – "+num(Math.max(...values),1," c/kWh"):""}</small></div>
+       <div class="price-strip ${plan.length>100?"dense":""}" role="img" aria-label="Electricity prices from ${this.when(start)} to ${this.when(end)}. Colored bars show planned target changes.">${bars}</div><div class="row axis">${ticks}</div>
+       <div class="row plan-title"><small>${z.kind==="floor"?"Floor":"Room"} target</small><small>Usual ${num(base,1,"°C")}</small></div>
+       ${changes.length?changes.slice(0,3).map(period).join(""):`<p>Maintain ${target(plan[0])} throughout the forecast.</p>`}
+       ${changes.length>3?`<details><summary>${changes.length-3} more changes</summary>${changes.slice(3).map(period).join("")}</details>`:""}`
    }
-   const prices=slots.map(p=>{
-     const label=clock(p.at)+" · "+num(p.price,2," c/kWh")
-     return `<i title="${label}" class="${p.price==null?"gap":p.offset>0?"up":p.offset<0?"down":""} ${now>=p.at&&now<p.at+900?"here":""}" style="bottom:${p.price==null?0:100*(Math.min(0,p.price)-low)/range}%;height:${p.price==null?100:Math.max(2,100*Math.abs(p.price)/range)}%"></i>`
-   }).join("")
-   const remaining=(d.schedule||[]).filter(r=>r.at+900>now&&r.at<days[1][0].at)
-   const kwh=remaining.length&&remaining.every(r=>r.energy!=null)?remaining.reduce((sum,r)=>sum+r.energy*Math.min(1,(r.at+900-now)/900),0):null
    return `<div class="day-grid">
     <section class="box power"><div class="row"><h3>Home electricity</h3><span class="tag">Today</span></div>
     <div class="consumption"><div><small>Projected total</small><strong class="orange">${energy(el.projected)}</strong></div><div><small>Recorded</small><strong>${energy(el.used)}</strong></div><div><small>Now</small><strong>${num(el.watts==null?null:el.watts/1000,2," kW")}</strong></div></div>
@@ -339,14 +356,7 @@ class HeatShiftPanel extends HTMLElement{
     ${el.projected_cost!=null?`<div class="row plan-title"><span>Estimated cost today</span><strong>${eur(el.projected_cost)}</strong></div><p>Uses this zone’s price feed and variable fees.</p>`:""}
     <p>${el.projected==null?"Full-day estimate pending. Check Main power and Recorder statistics. Hatched gaps are unknown.":"Includes heating and other loads. Estimates use the median for each local hour over the previous seven days."}${el.gap_minutes?" "+el.gap_minutes+" minutes missing from today’s readings.":""}</p>
     </section>
-    <section class="box timing"><div class="row"><h3>Heating windows</h3><div class="tabs">${tab("today",!future,"Today")}${tab("tomorrow",!!future,"Tomorrow")}</div></div>
-    <p>4 + 4 reference · 15 min prices${slots.some(p=>p.price!=null)?" · "+num(Math.min(...slots.map(p=>p.price??Infinity)))+"–"+num(Math.max(...slots.map(p=>p.price??-Infinity)),1," c/kWh"):""}</p>
-    <div class="price-strip">${prices}</div>${axis(slots)}
-    ${timed?windows(slots):"<p>Waiting for a complete day of electricity prices.</p>"}
-    <div class="row plan-title"><b>HeatShift · ${html(z.name)}</b><small>${this.r.enabled?(z.armed?"Plan":"Advisory"):"Preview only"}</small></div>
-    ${plan.length?`<p>${clock(plan[0].at)} – ${plan.at(-1).at+900===slots.at(-1).at+900?"24:00":clock(plan.at(-1).at+900)} · Targets vs ${num(z.settings.base,1,"°C")} usual</p>`+windows(plan,z.settings.base):`<p>${d.schedule?.length?"Outside the current forecast.":html(d.status)}${d.schedule?.length?"":" · No validated plan yet."}</p>`}
-    ${!future&&kwh!=null?`<p>Heating · ${energy(kwh)} from ${clock(Math.max(now,remaining[0].at))} to ${clock(remaining.at(-1).at+900)}</p>`:""}
-    </section></div>`
+    <section class="box timing">${summary}${forecast()}</section></div>`
  }
  sourceSettings(){
    const sources=this.r.sources
@@ -458,8 +468,8 @@ class HeatShiftPanel extends HTMLElement{
   const gap=v=>Math.abs(v)<.00005?"level":relayCost(Math.abs(v))+(v>0?" saved":" extra")
   return `<div class="box relays"><div class="row"><h3>Controlled heating</h3><span class="tag">${num(o.minutes/60,2," h matched")}</span></div>
     <p class="row"><b>HeatShift · relay estimate</b><strong class="orange">${relayCost(o.actual)}</strong></p>
-    ${[["Static",o.static,o.vs_static],["4 + 4 hours",o.timed,o.vs_timed]].map(([label,cost,diff])=>`<p class="row"><span>${label} · ${relayCost(cost)}</span><span class="${diff>=0?"mint":"orange"}">${gap(diff)}</span></p>`).join("")}
-    <p>Modeled alternatives use the same fully tracked, automatically controlled quarters. Manual and learning intervals are excluded.</p></div>`
+    <p class="row"><span>Usual target · ${relayCost(o.static)}</span><span class="${o.vs_static>=0?"mint":"orange"}">${gap(o.vs_static)}</span></p>
+    <p>The estimate uses the same fully tracked, automatically controlled quarters. Manual and learning intervals are excluded.</p></div>`
  }
  render(){
   this.relayOpen=this.root.querySelector("#relay-info")?.open??this.relayOpen
@@ -482,7 +492,7 @@ class HeatShiftPanel extends HTMLElement{
   if(!rows.some(p=>Number.isFinite(p[this.metric]))){
     this.metric=["probe","price","energy","cost"].find(k=>rows.some(p=>Number.isFinite(p[k])))||"probe"
   }
-  const x=f?d:h.totals,diff=d.vs_timed
+  const x=f?d:h.totals,diff=d.vs_static
   const comp=f?d:(h.comparison||{}),planned=f?d.cost:comp.plan_cost
   const delta=v=>Number.isFinite(v)?(Math.abs(v)<.005?"Level":eur(Math.abs(v))+(v>0?" less":" more")):"—"
   const start=f?rows[0]?.at:h.start,end=f?rows.at(-1)?.at+900:h.end
@@ -500,7 +510,7 @@ class HeatShiftPanel extends HTMLElement{
     ${!on?`<p class="notice">${this.r.recorder_history?"Includes local Recorder history. ":""}Read-only setpoint simulation · Outdoor temperature held constant, with no timed pauses or thermostat commands.</p>`:""}
     <div id="notice" role="status" class="mint"></div>
     <nav><div class="tabs">${tab("past",!f,"History")}${tab("future",!!f,"Forecast")}</div>${f?`<p>${span}</p>`:`<div class="tabs">${[1,7,30].map(day=>tab("days-"+day,this.days===day,day===1?"24 h":day+" days")).join("")}</div>`}</nav>
-    ${x.energy==null?`<div class="metrics">${tile("Usual target",num(s.base,1,"°C"),z.kind==="floor"?"Floor":"Room")}${tile(f?"In 2 hours":"Current probe",num(f?rows[7]?.probe:d.probe,1,"°C"),f?"Temperature forecast":"Thermostat")}${tile("Outside range",num(minutes,0," min"),f?"Forecast":num(x.observed/60,1," h observed"))}</div><p class="notice">${d.power_method==="Uncalibrated"?"Zone kWh and cost need a circuit meter or a calibrated power estimate. The home graph uses the main meter.":"No zone power data for this interval."}</p>`:`<div class="metrics">${tile(f?"Forecast cost":"Estimated cost",eur(x.cost),money,"orange")}${tile("Electricity",num(x.energy,2," kWh"),html(d.power_method||"No data"))}${f?tile(diff<0?"Extra cost":"Potential saving",eur(diff==null?null:Math.abs(diff)),"vs 4 + 4 hours",diff>0?"mint":""):tile("Outside range",num(minutes,0," min"),num(x.observed/60,1," h observed"))}</div>`}
+    ${x.energy==null?`<div class="metrics">${tile("Usual target",num(s.base,1,"°C"),z.kind==="floor"?"Floor":"Room")}${tile(f?"In 2 hours":"Current probe",num(f?rows[7]?.probe:d.probe,1,"°C"),f?"Temperature forecast":"Thermostat")}${tile("Outside range",num(minutes,0," min"),f?"Forecast":num(x.observed/60,1," h observed"))}</div><p class="notice">${d.power_method==="Uncalibrated"?"Zone kWh and cost need a circuit meter or a calibrated power estimate. The home graph uses the main meter.":"No zone power data for this interval."}</p>`:`<div class="metrics">${tile(f?"Forecast cost":"Estimated cost",eur(x.cost),money,"orange")}${tile("Electricity",num(x.energy,2," kWh"),html(d.power_method||"No data"))}${f?tile(diff<0?"Extra cost":"Potential saving",eur(diff==null?null:Math.abs(diff)),"vs usual target",diff>0?"mint":""):tile("Outside range",num(minutes,0," min"),num(x.observed/60,1," h observed"))}</div>`}
     <div class="box chart"><div class="tools"><h3>${f?"Planned heating":"Recorded history"}</h3><select id="metric" aria-label="Graph metric">${Object.entries(labels).filter(([v])=>v!=="plan_cost"||!f).map(([v,n])=>`<option value="${v}" ${v===this.metric?"selected":""}>${n}</option>`).join("")}</select></div>
     <p class="notice">${f?`15 min intervals · ${num(minutes,0," min")} outside range`:span+(this.r.recorder_history?" · Includes Recorder history":"")}</p>
     <div id="plot"></div><div class="detail" id="detail"></div></div>
@@ -508,10 +518,10 @@ class HeatShiftPanel extends HTMLElement{
     <div class="box compare"><div class="row"><h3>Cost comparison</h3><span class="tag">${f?"Forecast":num(comp.comparison_minutes/60,1," h matched")}</span></div>
     ${planned!=null?`<div style="display:grid;grid-template-columns:1fr auto auto;gap:8px 14px;align-items:center;margin:14px 0;font-size:13px;font-variant-numeric:tabular-nums">
     <small>Strategy</small><small style="text-align:right">Cost</small><small style="text-align:right">Plan difference</small>
-    ${[["Static",comp.static_cost,comp.vs_static],["4 + 4 hours",comp.timed_cost,comp.vs_timed],["Integration",planned,null]].map(([label,v,diff],i)=>`<span class="${i===2?"orange":""}">${label}</span><b style="text-align:right">${eur(v)}</b><span style="text-align:right" class="${diff>0?"mint":diff<0?"orange":""}">${delta(diff)}</span>`).join("")}</div>
-    <p>${f?"Same price intervals, before any end-of-plan recovery reserve.":"First recommendation per completed quarter. These modeled costs are separate from recorded usage."} ${comp.timed_cost==null?"Full daily prices needed for 4 + 4 hours.":""}</p>`:`<p>${f?"Waiting for a calibrated plan.":"Comparison starts with the first complete quarter with a plan and full daily prices. Missing intervals are excluded."}</p>`}
-    <details><summary>How the estimates work</summary><p>Static holds the usual target. The current schedule adds 1.5°C in four cheap hours and subtracts 1°C in four expensive hours. The integration uses the selected profile. Each path tracks its own temperature. History resets at midnight, after a gap or when the profile or usual target changes. Savings are estimates.</p></details></div>
-    ${on&&z.mode==="tariff"?`<div class="box profile"><div class="row"><h3>Tariff · preview only</h3><span class="mint">Control disabled</span></div><p>${d.published_quarters?num(d.published_quarters/4,2," h")+" of published prices available. The comparison covers up to 24 h.":html(d.status)} Targets are simulated at 15-minute intervals within your configured limits.</p></div>`:""}
+    ${[["Static",comp.static_cost,comp.vs_static],["HeatShift",planned,null]].map(([label,v,diff],i)=>`<span class="${i===1?"orange":""}">${label}</span><b style="text-align:right">${eur(v)}</b><span style="text-align:right" class="${diff>0?"mint":diff<0?"orange":""}">${delta(diff)}</span>`).join("")}</div>
+    <p>${f?"Same price intervals, before any end-of-plan recovery reserve.":"First recommendation per completed quarter. These modeled costs are separate from recorded usage."}</p>`:`<p>${f?"Waiting for a calibrated plan.":"Comparison starts after the first complete quarter with a plan. Missing intervals are excluded."}</p>`}
+    <details><summary>How the estimates work</summary><p>HeatShift estimates the cost of holding the usual target and the cost of following your selected profile. Each forecast tracks its own temperature. History resets at midnight, after a gap or when the profile or usual target changes.</p></details></div>
+    ${on&&z.mode==="tariff"?`<div class="box profile"><div class="row"><h3>Tariff · preview only</h3><span class="mint">Control disabled</span></div><p>${d.published_quarters?num(d.published_quarters/4,2," h")+" of published prices available. The forecast covers up to 48 h.":html(d.status)} Targets are simulated at 15-minute intervals within your configured limits.</p></div>`:""}
     ${on&&z.mode==="savings"?`<div class="box profile">
     <div class="row"><h3>Savings · ${html(d.tier||"Waiting for data")}</h3><span class="mint">${num(s.ideal,1,"°C")} preferred</span></div>
     ${d.tier?`<p>Forecast room air ${num(d.coolest)}–${num(d.warmest)}°C · ${num(d.below_normal,0," min")} below ${num(s.normal_min)}°C · ${num(d.charging/60,1," h")} preheating</p>
@@ -578,7 +588,7 @@ class HeatShiftPanel extends HTMLElement{
     return
   }
   const temp=k==="probe",compare=k==="plan_cost"||this.future&&k==="cost"
-  const series=temp?["probe","target","air"]:compare?["plan_cost","static_cost","timed_cost"]:[k]
+  const series=temp?["probe","target","air"]:compare?["plan_cost","static_cost"]:[k]
   const all=r.flatMap(p=>series.map(key=>p[key])).filter(Number.isFinite)
   const w=box.clientWidth,h=w>520?228:194,left=47,right=w-6,dx=(right-left)/r.length
   const lo=temp?Math.min(...all)-.4:Math.min(...all,0),hi=temp?Math.max(...all)+.4:Math.max(...all,0)||1
@@ -626,7 +636,7 @@ class HeatShiftPanel extends HTMLElement{
    })
   }
   const gaps=!this.future&&r.some(p=>p[k]==null)
-  const legend=temp?["Probe","Target","Room air"]:compare?["Plan","Static","4 + 4"]:[]
+  const legend=temp?["Probe","Target","Room air"]:compare?["HeatShift","Static"]:[]
   box.innerHTML=`<svg tabindex="0" role="slider" aria-label="${labels[k]}" aria-valuemin="1" aria-valuemax="${r.length}" viewBox="0 0 ${w} ${h+38}">${svg}<path id="cursor" stroke="#f4f4f4" stroke-width="1.5"/></svg>${tracked?`<p><span class="mint">━ Heating</span> · Grey idle · Blank unknown${this.step>900?" · Share per interval":""}</p>`:""}${r.some(coast)?'<p style="color:#bfc9ff;padding-bottom:8px">━ '+(this.future?"Coast · heating off":"Pause recorded in interval")+"</p>":""}${gaps?'<p style="padding-bottom:8px">Shaded intervals have no readings.</p>':""}${legend.length?`<div class="pair" style="padding-bottom:10px;font-size:13px">${legend.map((name,j)=>r.some(p=>p[series[j]]!=null)?`<span style="color:${colors[j]}">━ ${name}</span>`:"").join("")}</div>`:""}`
   let index
   const chart=box.querySelector("svg")
@@ -635,7 +645,7 @@ class HeatShiftPanel extends HTMLElement{
    const p=r[index]
    box.querySelector("#cursor").setAttribute("d",`M${x(index)} 8V${h}`)
    detail.innerHTML=`<b class="date">${this.when(p.at)} – ${this.when(p.at+this.step,false)}</b>`+
-    [...(tracked?[["Heating",num(p.runtime,1," min")],["Tracked",num(p.tracked,0," min")]]:[]),["Cost",num(p.cost,3," €")],["Energy",num(p.energy,3," kWh")],["Price",num(p.price,2," c/kWh")],["Probe",num(p.probe,1,"°")],["Target",p.phase==="Coast"?"Off":num(p.target,1,"°")],...(p.phase?[["Plan",html(p.phase)]]:p.pause_minutes?[["Paused",num(p.pause_minutes,0," min")]]:[]),...(p.air!=null?[["Air",num(p.air,1,"°")]]:[]),["Outside",num(p.outside,0," min")],...(p.room_min!=null?[["Room limits",num(p.room_min)+"–"+num(p.room_max)+"°C"]]:[]),...(compare?[["Static",num(p.static_cost,3," €")],["4 + 4",num(p.timed_cost,3," €")],["Integration",num(p.plan_cost,3," €")]]:[])].map(([key,v])=>`<span>${key} <b>${v}</b></span>`).join("")
+    [...(tracked?[["Heating",num(p.runtime,1," min")],["Tracked",num(p.tracked,0," min")]]:[]),["Cost",num(p.cost,3," €")],["Energy",num(p.energy,3," kWh")],["Price",num(p.price,2," c/kWh")],["Probe",num(p.probe,1,"°")],["Target",p.phase==="Coast"?"Off":num(p.target,1,"°")],...(p.phase?[["Plan",html(p.phase)]]:p.pause_minutes?[["Paused",num(p.pause_minutes,0," min")]]:[]),...(p.air!=null?[["Air",num(p.air,1,"°")]]:[]),["Outside",num(p.outside,0," min")],...(p.room_min!=null?[["Room limits",num(p.room_min)+"–"+num(p.room_max)+"°C"]]:[]),...(compare?[["Static",num(p.static_cost,3," €")],["HeatShift",num(p.plan_cost,3," €")]]:[])].map(([key,v])=>`<span>${key} <b>${v}</b></span>`).join("")
    chart.setAttribute("aria-valuenow",index+1)
    chart.setAttribute("aria-valuetext",detail.innerText)
   }

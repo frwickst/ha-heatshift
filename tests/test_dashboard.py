@@ -30,10 +30,8 @@ def test_calendar_day_and_quarter_windows(date, hours):
     quotes.pop(stop - 900)
     today, tomorrow = price_days(quotes, now, TZ)
     assert len(today) == hours * 4
-    assert sum(r["offset"] > 0 for r in today) == 16
-    assert sum(r["offset"] < 0 for r in today) == 16
-    assert today[1]["offset"] == 1.5
-    assert all(r["offset"] is None for r in tomorrow)
+    assert today[1] == {"at": start + 900, "price": -3}
+    assert tomorrow[-1] == {"at": stop - 900, "price": None}
     power = {t: 1000 if t < start else 2000 for t in range(start - 7 * 86400, now, 300)}
     result = load_profile(power, now, TZ, quotes)
     elapsed = (now - start) / 3600
@@ -78,7 +76,8 @@ async def test_off_dashboard_does_not_activate_train_or_write_zone():
         assert not result["enabled"] and not master(hass).enabled and not z.armed
         assert result["zones"][0]["data"] == {"status": "disabled"}
         assert result["preview"].get("schedule"), result["preview"]
-        assert result["prices"][0][0]["offset"] is not None
+        assert result["prices"][0][0]["price"] is not None
+        assert len(result["preview"]["schedule"]) == min(192, (stop - now // 900 * 900) // 900)
         assert result["electricity"]["projected"] == pytest.approx(36)
         assert result["history"]["totals"]["observed"] > 0
         assert z.model is None and not writes and not await z.work(z.db.samples, now)
@@ -133,3 +132,14 @@ async def test_settings_inherit_per_field_preserve_limits_and_reset():
         await h.set_defaults(old, changed)
         assert all(e.runtime_data.cfg["ideal"] == 21 for e in entries)
         assert not master(hass).enabled and not writes
+
+
+def test_forecast_stops_at_first_price_gap_or_48_hours():
+    from custom_components.heatshift.planner import make_slots
+
+    quotes = {i * 900: 0.0 for i in range(220)}
+    assert len(make_slots(0, quotes, 5, TZ)) == 192
+    quotes[121 * 900] = None
+    assert len(make_slots(0, quotes, 5, TZ)) == 121
+    del quotes[121 * 900]
+    assert len(make_slots(0, quotes, 5, TZ)) == 121

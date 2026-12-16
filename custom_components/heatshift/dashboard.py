@@ -24,12 +24,10 @@ def boundaries(now, tz):
 
 
 def price_days(quotes, now, tz):
-    """Compare complete local days, preserving the actual quarter boundaries."""
+    """Show available prices for two local days, preserving the actual quarter boundaries."""
     start, end, stop = boundaries(now, tz)
-    visible = {t: v for t, v in quotes.items() if start <= t < stop}
-    timed = comparison.offsets(visible, tz)
     return [
-        [dict(at=t, price=visible.get(t), offset=timed.get(t)) for t in range(a, b, STEP)]
+        [dict(at=t, price=quotes.get(t)) for t in range(a, b, STEP)]
         for a, b in ((start, end), (end, stop))
     ]
 
@@ -187,7 +185,7 @@ def simulate(cfg, climate, obs, rows, quotes, tz, cal, mode):
         data.update(projection(model, state, slots, decision, p, profile))
         data.update(target=decision.target, action=decision.reason)
         if model.kw and "cost" in data:
-            comparison.forecast(model, state, slots, p, data, comparison.offsets(quotes, tz))
+            comparison.forecast(model, state, slots, p, data)
         reason = profile.title() + " preview"
     data["status"] = reason
     return data

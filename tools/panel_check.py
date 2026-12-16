@@ -44,9 +44,7 @@ def run(folder):
     # Exercise the historical comparison metric even before a fresh install has its first quarter.
     for histories in fixture["histories"].values():
         for h in histories.values():
-            h["observed"] = dict(
-                minutes=45, static=0.145, timed=0.113, actual=0.091, vs_static=0.054, vs_timed=0.022
-            )
+            h["observed"] = dict(minutes=45, static=0.145, actual=0.091, vs_static=0.054)
             for point in h["points"][::2]:
                 t = point["at"]
                 point.update(
@@ -58,14 +56,12 @@ def run(folder):
             if "comparison" not in h:
                 h["comparison"] = dict(
                     static_cost=2.2,
-                    timed_cost=1.9,
                     plan_cost=2.0,
                     vs_static=0.2,
-                    vs_timed=-0.1,
                     comparison_minutes=30,
                 )
                 for p in h["points"][:2]:
-                    p.update(static_cost=1.1, timed_cost=0.95, plan_cost=1.0)
+                    p.update(static_cost=1.1, plan_cost=1.0)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
             executable_path=os.getenv("BROWSER_BIN"), args=["--disable-background-networking"]
@@ -107,10 +103,37 @@ def run(folder):
         page.locator("#plot svg").wait_for()
         assert not page.locator(".sources").count()
         assert page.locator(".hour").count() >= 23
-        assert page.locator(".period").count() >= 2
-        page.locator("[data-action=tomorrow]").click()
-        assert page.locator(".period").count() >= 2
-        page.locator("[data-action=today]").click()
+        page.evaluate("""() => {
+            const panel=document.querySelector("heatshift-panel")
+            const z=panel.zone
+            window.original=z.data
+            z.data={status:"learning",observed_target:23}
+            panel.render()
+        }""")
+        assert not page.locator(".price-strip,.period").count()
+        assert "23.0°C" in page.locator(".timing").inner_text()
+        page.evaluate("""() => {
+            const panel=document.querySelector("heatshift-panel")
+            const z=panel.zone
+            const base=z.settings.base
+            z.data={...window.original,energy:5.76,cost:0.576,schedule:Array.from({length:192},(_,i)=>({
+                at:Math.floor(panel.r.now/900)*900+i*900,price:i===0?-3:10,
+                target:base+(i<4?1:i>=100&&i<109?-0.5:0),phase:i===150?"Coast":"Maintain"}))}
+            panel.render()
+        }""")
+        assert page.locator(".price-strip i").count() == 192
+        assert page.locator(".price-strip .up").count() == 4
+        assert page.locator(".price-strip .down").count() == 9
+        assert page.locator(".price-strip .pause").count() == 1
+        assert page.locator(".period").count() == 3
+        assert "48 h" in page.locator(".timing").inner_text()
+        assert page.locator(".timing").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        page.locator(".timing").screenshot(path=folder / "plan-320.png")
+        page.evaluate("""() => {
+            const panel=document.querySelector("heatshift-panel")
+            panel.zone.data=window.original
+            panel.render()
+        }""")
         page.locator("[data-action=settings]").click()
         assert page.locator(".sources button").count() == 3
         assert page.locator(".sources .tag").evaluate_all(
@@ -169,10 +192,10 @@ def run(folder):
                 if action == "past":
                     page.locator("#metric").select_option("plan_cost")
                     page.locator("svg").press("Home")
-                    assert "4 + 4" in page.locator("#detail").inner_text()
+                    assert "HeatShift" in page.locator("#detail").inner_text()
                     page.locator("#metric").select_option("cost")
                 else:
-                    assert "4 + 4 hours" in page.locator(".compare").inner_text()
+                    assert "4 + 4" not in page.locator("main").inner_text()
                 for metric in ["probe", "price", "outside", "energy", "cost"]:
                     page.locator("#metric").select_option(metric)
                     page.locator("svg").press("ArrowLeft")

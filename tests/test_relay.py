@@ -74,7 +74,7 @@ def test_comparison_requires_supervision_and_price():
     ledger = relay.blocks(
         [(0, True), (60, False)], 0, 1800, rows, 600, controls, [(0, 23), (945, 24), (965, 23)]
     )
-    pairs = [(t, dict(static=0.12, timed=0.07)) for t in [0, 900]]
+    pairs = [(t, dict(static=0.12)) for t in [0, 900]]
     result = relay.compare(pairs, ledger)
     assert result["minutes"] == 15
     assert result["actual"] == pytest.approx(-0.001)

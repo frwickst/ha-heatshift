@@ -90,9 +90,9 @@ async def test_tariff_profile_is_disarmed_and_uses_actual_quotes():
             {"unit_of_measurement": "c/kWh", "raw_today": stamps(start, [4, 1, 40, 9] * (q // 4))},
         )
         await z.change(mode="tariff", retrain=True)
-        assert z.data.get("published_quarters") == (end - now) // 900, z.data.get("status")
-        assert len(z.data["schedule"]) == 96
-        assert z.data["vs_timed"] == pytest.approx(z.data["timed_cost"] - z.data["cost"])
+        assert z.data.get("published_quarters") == min(192, (end - now) // 900), z.data.get("status")
+        assert len(z.data["schedule"]) == min(192, (end - now) // 900)
+        assert z.data["vs_static"] == pytest.approx(z.data["static_cost"] - z.data["cost"])
         assert z.data["static_cost"] == pytest.approx(z.data["baseline_cost"])
         with pytest.raises(ValueError):
             await z.change(arm=True)
