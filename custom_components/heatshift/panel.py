@@ -245,6 +245,6 @@ async def setup_panel(hass):
         "heatshift-panel",
         sidebar_title="HeatShift",
         sidebar_icon="mdi:heating-coil",
-        module_url="/heatshift-assets/heating-panel.js?v=1.7.0",
+        module_url="/heatshift-assets/heating-panel.js?v=1.7.1",
         require_admin=True,
     )

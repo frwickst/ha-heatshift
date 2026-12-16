@@ -65,6 +65,9 @@ def run(folder):
         assert toggle.get_attribute("aria-checked") == "false"
         assert not page.locator("[data-action='tune']").count()
         assert page.locator(".sources button").count() == 3
+        assert page.locator(".sources .tag").evaluate_all(
+            "labels=>labels.every(el=>el.scrollWidth<=el.clientWidth+1)"
+        )
         page.locator("[data-action=source-load]").click()
         page.get_by_role("searchbox").fill("meter")
         page.get_by_text("House meter", exact=False).click()
