@@ -115,6 +115,7 @@ main .box h3,main section{min-width:0;overflow-wrap:anywhere}
 const html = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))
 const num=(v,n=1,unit="")=>Number.isFinite(v)?v.toFixed(n)+unit:"—"
 const eur=v=>Number.isFinite(v)?`${v<0?"−":""}€${Math.abs(v).toFixed(2)}`:"—"
+const relayCost=v=>Number.isFinite(v)&&v!==0&&Math.abs(v)<.1?(v<0?"−":"")+(Math.abs(v)<.00005?"<0.01":num(Math.abs(v)*100,2))+"¢":eur(v)
 const labels={cost:"Cost · €",plan_cost:"Compare costs · €",energy:"Energy · kWh",probe:"Temperature · °C",price:"Price · c/kWh",outside:"Outside range · min"}
 const settings={low:"Lowest target · °C",base:"Usual target · °C",high:"Highest target · °C",air_low:"Minimum air · °C",air_high:"Maximum air · °C",spread:"Price spread · c/kWh"}
 const prefs={ideal:"Preferred · °C",normal_min:"Normal minimum · °C",normal_max:"Normal maximum · °C",boost_max:"Preheat up to · °C",peak_margin:"Peak above average · c/kWh",mild_min:"Mild minimum · °C",mild_eur:"Extra saving · €",deep_min:"Deep minimum · °C",deep_eur:"Extra saving · €"}
@@ -436,12 +437,12 @@ class HeatShiftPanel extends HTMLElement{
     <div class="relayline"><small>Zone</small><small>Relay</small><small>Now</small><small>On time</small><small>Cost</small></div>
     ${zones.map(v=>{
       const a=v.relay,t=a.periods?.today,lit=a.watts>0?"lit":""
-      return `<button class="relayline" data-action="id-${html(v.id)}" data-relay="${html(v.relay_entity)}" aria-pressed="${v.id===z.id}"><span>${html(v.name)}</span><span class="${lit}">${html(a.state)}</span><span class="${lit}">${num(a.watts,0," W")}</span><span>${runtime(t?.runtime)}</span><span>${eur(t?.cost)}</span></button>`
+      return `<button class="relayline" data-action="id-${html(v.id)}" data-relay="${html(v.relay_entity)}" aria-pressed="${v.id===z.id}"><span>${html(v.name)}</span><span class="${lit}">${html(a.state)}</span><span class="${lit}">${num(a.watts,0," W")}</span><span>${runtime(t?.runtime)}</span><span>${relayCost(t?.cost)}</span></button>`
     }).join("")}
     <p>Relay time × estimated load · Tracked intervals only. The history chart fills gaps with demand estimates when available.</p>
     ${period?`<details id="relay-info" ${this.relayOpen?"open":""}><summary>${html(z.name)} · ${num(r.rated,0," W")} · ${runtime(period.today.priced)} priced</summary>
       <div class="relay-detail"><section><div class="tag">Relay estimates</div>
-      ${[["Today","today"],["Month","month"],["Year","year"]].map(([label,key])=>`<p class="row"><span>${label}</span><span>${num(period[key].energy,2," kWh")} · ${eur(period[key].cost)}</span></p>`).join("")}
+      ${[["Today","today"],["Month","month"],["Year","year"]].map(([label,key])=>`<p class="row"><span>${label}</span><span>${num(period[key].energy,2," kWh")} · ${relayCost(period[key].cost)}</span></p>`).join("")}
       <p>${html(cal.confidence)} · ${cal.pairs} matched cycles${cal.watts?` · ${cal.watts} W from meter`:""}</p>
       ${r.counter_delta!=null?`<p>Device counter · ${num(r.counter_delta,2," kWh")} in ${num(r.counter_hours,1," h")}${r.counter_estimate!=null?" · Relay "+num(r.counter_estimate,2," kWh"):""}. Reports may lag.</p>`:""}</section>
       <section><div class="tag">Floor response · preview</div>
@@ -454,10 +455,10 @@ class HeatShiftPanel extends HTMLElement{
  }
  observed(o){
   if(!o?.minutes)return ""
-  const gap=v=>Math.abs(v)<.005?"level":eur(Math.abs(v))+(v>0?" saved":" extra")
+  const gap=v=>Math.abs(v)<.00005?"level":relayCost(Math.abs(v))+(v>0?" saved":" extra")
   return `<div class="box relays"><div class="row"><h3>Controlled heating</h3><span class="tag">${num(o.minutes/60,2," h matched")}</span></div>
-    <p class="row"><b>HeatShift · relay estimate</b><strong class="orange">${eur(o.actual)}</strong></p>
-    ${[["Static",o.static,o.vs_static],["4 + 4 hours",o.timed,o.vs_timed]].map(([label,cost,diff])=>`<p class="row"><span>${label} · ${eur(cost)}</span><span class="${diff>=0?"mint":"orange"}">${gap(diff)}</span></p>`).join("")}
+    <p class="row"><b>HeatShift · relay estimate</b><strong class="orange">${relayCost(o.actual)}</strong></p>
+    ${[["Static",o.static,o.vs_static],["4 + 4 hours",o.timed,o.vs_timed]].map(([label,cost,diff])=>`<p class="row"><span>${label} · ${relayCost(cost)}</span><span class="${diff>=0?"mint":"orange"}">${gap(diff)}</span></p>`).join("")}
     <p>Modeled alternatives use the same fully tracked, automatically controlled quarters. Manual and learning intervals are excluded.</p></div>`
  }
  render(){

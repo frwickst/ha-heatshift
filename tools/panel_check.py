@@ -156,6 +156,7 @@ def run(folder):
                 page.locator(f'[data-action="days-{days}"]').click()
                 page.locator("svg").wait_for()
             page.locator("#relay-info summary").click()
+            assert "6.70¢" in page.locator("#relay-info").inner_text()
             assert "matched cycles" in page.locator("#relay-info").inner_text()
             assert page.locator("main").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
             if width in (1440, 390):
