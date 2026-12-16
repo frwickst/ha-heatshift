@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Heating · Winter comparison</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1180px;padding:36px 22px 65px;background:#111316;color:#f4f4f4;font:15px/1.5 system-ui;font-variant-numeric:tabular-nums}h1,h2,p{margin:0}h1{font-size:clamp(28px,5vw,39px);letter-spacing:-1.6px;font-weight:550}h2{font-size:19px;font-weight:540}p,small,th{color:#afb6c3}p{margin:6px 0 14px}small,label{font-size:12px}a{color:#91d2c2}section,article,select,input{border-radius:6px;border:1px solid #30333b;background:#191c21}section,article{padding:18px;margin-top:14px}select,input{display:block;color:white;padding:10px;width:100%;margin-top:5px;font:inherit;font-size:14px}header,.row{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}.muted{color:#9ba3b4}.accent{color:#ff9044}.good{color:#8ed2bc}.tag{letter-spacing:1.55px;font-size:11px;text-transform:uppercase}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.filters{display:grid;grid-template-columns:1.6fr 1fr 1fr 1fr;gap:12px;margin:20px 0 4px}strong{font-size:clamp(24px,3vw,32px);font-weight:550;display:block;margin:4px 0}.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{padding:11px 9px;border-bottom:1px solid #30333b;text-align:right;font-size:14px}th{font-weight:450;font-size:12px}td:first-child,th:first-child{text-align:left;padding-left:0}svg{display:block;width:100%;height:230px}text{fill:#abb4c1;font:11px system-ui}summary{cursor:pointer}label{color:#bec6d2}#note{margin-bottom:0}footer{margin-top:22px;font-size:13px}.row select{width:auto}#plot{min-height:230px}#legend{display:flex;gap:18px;flex-wrap:wrap;font-size:13px}#detail{font-size:14px}#focus{accent-color:#ff9044;padding:0}
+@media(max-width:960px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:680px){body{padding:18px 12px}.filters{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr;gap:0}article{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;margin-top:8px;flex-wrap:wrap}strong{margin:0}section{padding:14px}article small{width:100%}.row select{width:100%}}
+</style>
+<header><div><div class="tag accent">HeatShift · Simulator</div><h1>Winter costs</h1></div><div class="tag muted">Simulated · Finland</div></header>
+<p>Same five circuits, weather and prices for every strategy. All figures are estimates.</p>
+<div class="filters">
+<label>Winter and scenario<select id="scenario"></select></label>
+<label>Zone<select id="zone"><option value="">All five zones</option></select></label>
+<label>Period<select id="month"><option value="">December – March</option><option value="12">December</option><option value="01">January</option><option value="02">February</option><option value="03">March</option></select></label>
+<label>Extra fee · c/kWh<input id="fee" type="number" step=".1" value="0" min="0" max="100"></label></div>
+<div class="grid" id="cards"></div>
+<section><div class="row"><h2>Accumulated savings vs 4 + 4</h2><select id="extra" aria-label="Alternative strategy"></select></div>
+<p>Above zero means lower spending than the existing schedule.</p><p id="split"></p>
+<div id="legend"></div><div id="plot"></div>
+<input id="focus" type="range" min="0" aria-label="Inspect date"><div id="detail"></div></section>
+<section><h2>Cost and comfort</h2><p>Changes show daily average and maximum per zone. Below 20°C sums simulated room hours in the living room and kitchen WC only.</p>
+<div class="scroll"><table><thead><tr><th>Strategy</th><th>Cost</th><th>Saved vs static</th><th>Saved vs 4 + 4</th><th>kWh</th><th>Changes · avg / max</th><th>Below 20°C</th></tr></thead><tbody id="rank"></tbody></table></div>
+<p id="note"></p></section>
+<section><details><summary>What the simulations assume</summary>
+<p>Static keeps each usual target. The current schedule reserves four cheap hours for +1.5°C, then four expensive hours for −1°C. Boosts must end by 23:00. Integration runs the Balanced planner on every quarter. The two mixed strategies use Savings for the living room and kitchen WC. Other circuits keep either Balanced or the existing 4 + 4 schedule. Physical shutdowns stay disabled.</p>
+<p>Economic dispatch prices each quarter against the future cost of replenishing lost heat. Two zones keeps 4 + 4 outside the living room and kitchen WC. Stretch expands the target range in those two rooms. Shift only raises the upper limit. Charge also restricts setbacks. Buffer allows deeper setbacks. Wide expands all five, including three without reliable air feedback. Wide and all-zone dispatch are exploratory. Reserve tests a 30-minute hold. Marginal value is a simpler estimate without the room checks. For the dispatch study we assume 14:15 Helsinki time unless indicated.</p>
+<p>Peak only drops the cheap boosts. Selective keeps adjustments more than 3 c/kWh from average. Storage uses the next six hours with a discount for delay. Local compares against a blend of the next six hours and today's average. Flex adds an hour hold and variable threshold. Guarded applies the local rule with a half-hour hold and temperature overrides in the living room and kitchen WC only. Other zones keep 4 + 4.</p>
+<p>Simulated indoor temperatures and consumption use a delayed heat balance calibrated from ten days of observations. December 2026 measurements are applied to past weather and markets. The fit is uncertain in deep frost. Comfort totals exclude the unverified office sensor. Downstairs WC and shower have no independent room readings.</p>
+<p>Prices include 25.5% VAT. The +6 c/kWh scenario already includes that fee during planning. The extra fee control reprices the same schedules without replanning. No fixed charges. Setpoints start at the usual value, roll continuously, and no separate end-of-winter heat credit is assumed. Earlier winter prices are hourly, repeated across four intervals.</p></details></section>
+<footer>Finnish market prices from <a href="https://public-data.volton.energy/day-ahead-spot-fi/">Volton Technology</a> using Nord Pool / ENTSO-E data. Regional temperatures from <a href="https://open-meteo.com/en/docs/historical-weather-api">Open-Meteo</a>. Data adapted for simulation under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Household results are local.</footer>
+<script>
+const data=__RUNS__,get=id=>document.getElementById(id),money=v=>new Intl.NumberFormat("en-FI",{style:"currency",currency:"EUR"}).format(v),names={static:"Static",timed:"4 + 4 hours",integration:"Integration · Balanced",peak_only:"Peak only",selective:"Selective",storage:"Storage",savings:"Savings + Balanced",existing_mix:"Savings + 4 + 4",local:"Local",flex:"Flex",guarded:"Guarded",value:"Marginal value",dispatch:"Dispatch · all five",verified:"Dispatch · two zones",stretch:"Stretch · two zones",wide:"Wide · unverified",reserve:"Reserve · 30 min",charge:"Charge · two zones",shift:"Shift · two zones",buffer:"Buffer · two zones"},colors=["#b7c1d5","#ff9147","#88d3bc"],base=["static","timed","integration"]
+const scenarios={main15:"2025–26 · 14:15",previous15:"2024–25 · Hourly",fee15:"2025–26 · +6 c/kWh",early15:"2025–26 · 14:00",late15:"2025–26 · 16:00",fast15:"2025–26 · Faster floor",slow15:"2025–26 · Slower floor",delay15:"2025–26 · 5 min lag",lag15:"2025–26 · 10 min lag",main14:"2025–26 · Fitted",fast14:"2025–26 · Faster",slow14:"2025–26 · Slower",previous14:"2024–25 · Hourly"}
+Object.keys(data.runs).forEach(k=>get("scenario").add(new Option(scenarios[k]||k,k)))
+data.zones.forEach((v,i)=>get("zone").add(new Option(v,i)))
+function options(){
+ const val=get("extra").value||(data.runs[get("scenario").value].stretch?"stretch":"guarded"),sel=get("extra")
+ sel.replaceChildren()
+ Object.keys(data.runs[get("scenario").value]).filter(k=>!base.includes(k)).forEach(k=>sel.add(new Option(names[k],k)))
+ if(!sel.options.length)sel.add(new Option(names.timed,"timed"))
+ sel.value=[...sel.options].some(o=>o.value===val)?val:(data.runs[get("scenario").value].stretch?"stretch":sel.options[0]?.value)
+}
+function draw(reset){
+ const runs=data.runs[get("scenario").value],zone=get("zone").value,month=get("month").value,extra=get("extra").value,fee=Math.max(0,Math.min(100,+get("fee").value||0))/100
+ const days=Object.keys(runs.static[0]).filter(d=>!month||d.slice(5,7)===month),n=zone===""?data.zones.length:1
+ const results={},cost=k=>results[k].a[0],save=(k,r)=>cost(r)-cost(k)
+ for(const [k,zones] of Object.entries(runs)){
+ let a=Array(7).fill(0),series=[],peak=0
+ for(const d of days){
+ zones.forEach((z,i)=>{if(zone!==""&&i!==+zone)return;peak=Math.max(peak,z[d][2]);z[d].forEach((x,j)=>a[j]+=x);a[0]+=fee*z[d][1]})
+ series.push(a[0])
+ }
+ results[k]={a,series,peak}
+ }
+ get("cards").innerHTML=[...base,extra].map((k,i)=>'<article><div class="tag '+(i===3?"good":i===2?"accent":"muted")+'">'+names[k]+'</div><strong>'+money(cost(k))+'</strong><small>'+Math.round(results[k].a[1])+' kWh · '+(i===0?"Fixed targets":i===3?money(Math.abs(save(k,"timed")))+(save(k,"timed")>=0?" below":" above")+" 4 + 4":money(Math.abs(save(k,"static")))+(save(k,"static")>=0?" below":" above")+" static")+'</small></article>').join("")
+ const kwh=results[extra].a[1],usual=results.timed.a[1],rate=cost("timed")/usual
+ const effect=v=>money(Math.abs(v))+(v>=0?" less":" more")
+ get("split").textContent=kwh>0&&usual>0?names[extra]+" paid "+(cost(extra)*100/kwh).toFixed(2)+" c/kWh on average vs "+(100*rate).toFixed(2)+" for 4 + 4. Buying at different times cost "+effect(rate*kwh-cost(extra))+". The change in kWh cost "+effect((usual-kwh)*rate)+" at the 4 + 4 rate.":""
+ const keys=["static","integration",extra],curves=keys.map(k=>results[k].series.map((y,i)=>results.timed.series[i]-y))
+ get("legend").innerHTML=keys.map((k,i)=>'<span style="color:'+colors[i]+'">━ '+names[k]+'</span>').join("")
+ const sel=get("focus");sel.max=days.length-1;if(reset)sel.value=sel.max
+ const W=get("plot").clientWidth,L=58,R=W-9,H=192,lo=Math.min(0,...curves.flat()),hi=Math.max(.01,...curves.flat()),X=i=>L+i*(R-L)/Math.max(1,days.length-1),Y=y=>12+(hi-y)*(H-12)/(hi-lo)
+ let graph=""
+ for(let i=0;i<5;i++){let v=lo+i*(hi-lo)/4;graph+='<path stroke="#363c45" d="M'+L+' '+Y(v)+'H'+R+'"/><text x="0" y="'+(Y(v)+4)+'">'+v.toFixed(2)+' €</text>'}
+ graph+='<path stroke="#8993a2" stroke-dasharray="4 4" d="M'+L+' '+Y(0)+'H'+R+'"/>'
+ curves.forEach((line,j)=>graph+='<polyline fill="none" stroke-width="2.2" stroke="'+colors[j]+'" points="'+line.map((y,i)=>X(i)+','+Y(y)).join(" ")+'"/>')
+ get("plot").innerHTML='<svg role="img" aria-label="Savings from start of selected period"><text x="'+L+'" y="217">'+days[0]+'</text><text text-anchor="end" x="'+R+'" y="217">'+days.at(-1)+'</text>'+graph+'<path id="cursor" stroke="#fff"/></svg>'
+ const inspect=()=>{let i=+sel.value;get("cursor").setAttribute("d","M"+X(i)+" 6V"+H);get("detail").textContent=days[i]+" · "+keys.map((k,j)=>names[k]+" "+money(curves[j][i])).join(" · ")}
+ sel.oninput=inspect;inspect()
+ get("rank").innerHTML=Object.keys(results).sort((a,b)=>cost(a)-cost(b)).map(k=>{
+ const a=results[k].a
+ return '<tr class="'+(k===extra?"good":k==="integration"?"accent":"")+'"><td>'+names[k]+'</td><td>'+money(cost(k))+'</td><td>'+money(save(k,"static"))+'</td><td>'+money(save(k,"timed"))+'</td><td>'+Math.round(a[1])+'</td><td>'+(a[2]/n/days.length).toFixed(1)+" / "+results[k].peak+'</td><td>'+(a[3]?a[5].toFixed(1)+" h":"—")+'</td></tr>'}).join("")
+ get("note").textContent=zone===""?"Two zones have usable room temperatures. The other three stay on 4 + 4 in the two-zone strategies.":zone==="3"?"The office readings need verification.":results.static.a[3]?"Only simulated room air is included.":"Floor probe only. Room comfort is unknown."
+}
+get("scenario").onchange=()=>{options();draw(true)}
+for(const id of ["month","zone","extra"])get(id).onchange=()=>draw(true)
+get("fee").oninput=()=>draw(false)
+window.onresize=()=>draw(false)
+options();draw(true)
+</script></html>

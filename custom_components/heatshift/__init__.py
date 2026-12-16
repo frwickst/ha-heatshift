@@ -1,0 +1,44 @@
+"""HeatShift, a local predictor and quarter-hour heating controller."""
+
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.helpers.event import async_track_utc_time_change
+
+from .const import PLATFORMS
+from .runtime import Zone, journal
+
+
+async def async_setup(hass, config):
+    from pathlib import Path
+
+    from homeassistant.components.http import StaticPathConfig
+
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig("/heatshift-assets", str(Path(__file__).parent / "static"), False)]
+    )
+    from .panel import setup_panel
+
+    await setup_panel(hass)
+    return True
+
+
+async def async_setup_entry(hass, entry):
+    zone = Zone(hass, entry)
+    entry.runtime_data = zone
+    await zone.start()
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(
+        async_track_utc_time_change(hass, zone.tick, minute=list(range(0, 60, 5)), second=12)
+    )
+    entry.async_on_unload(async_track_utc_time_change(hass, zone.pause.watchdog, second=0))
+    entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, zone.close))
+    return True
+
+
+async def async_unload_entry(hass, entry):
+    if not await entry.runtime_data.close():
+        return False
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass, entry):
+    await hass.async_add_executor_job(journal(hass, entry).remove)

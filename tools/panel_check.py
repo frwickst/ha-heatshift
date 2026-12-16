@@ -1,0 +1,132 @@
+"""Check the panel offline with a local replay or anonymized fixture."""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+
+def run(folder):
+    script = Path("custom_components/heatshift/static/heating-panel.js").read_text()
+    fixture = json.loads((folder / "fixture14.json").read_text())
+    # Exercise the historical comparison metric even before a fresh install has its first quarter.
+    for histories in fixture["histories"].values():
+        for h in histories.values():
+            if "comparison" not in h:
+                h["comparison"] = dict(
+                    static_cost=2.2,
+                    timed_cost=1.9,
+                    plan_cost=2.0,
+                    vs_static=0.2,
+                    vs_timed=-0.1,
+                    comparison_minutes=30,
+                )
+                for p in h["points"][:2]:
+                    p.update(static_cost=1.1, timed_cost=0.95, plan_cost=1.0)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(
+            executable_path=os.getenv("BROWSER_BIN"), args=["--disable-background-networking"]
+        )
+        page = browser.new_page(offline=True)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.set_default_timeout(2500)
+        page.set_content(
+            '<body style="margin:0;height:100dvh;background:#101215"><heatshift-panel></heatshift-panel>'
+        )
+        page.add_script_tag(content=script)
+        page.evaluate(
+            """r=>{
+          document.querySelector("heatshift-panel").hass={callWS:async msg=>{
+            if(msg.type==="heatshift/master"){window.gate=msg.enabled;return msg.enabled}
+            if(!window.gate)return {enabled:false,zones:r.zones}
+            let selected=msg.zone||r.selected
+            if(msg.settings){r.zones.find(z=>z.id===selected).settings=msg.settings;return true}
+            return {...r,enabled:true,selected,history:r.histories[selected][msg.days]}
+          }}
+        }""",
+            fixture,
+        )
+        page.set_viewport_size(dict(width=320, height=800))
+        toggle = page.get_by_role("switch", name="Enable HeatShift")
+        assert toggle.get_attribute("aria-checked") == "false"
+        assert not page.locator("[data-action='tune']").count()
+        assert page.evaluate("document.body.scrollWidth <= innerWidth")
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        toggle.click()
+        assert toggle.get_attribute("aria-checked") == "false"
+        page.once("dialog", lambda dialog: dialog.accept())
+        toggle.click()
+        page.locator("[role=switch][aria-checked=true]").wait_for()
+        for width in [1440, 1024, 768, 390, 320]:
+            page.set_viewport_size(dict(width=width, height=950))
+            page.locator('[data-action="past"]').click()
+            for days in [7, 30, 1]:
+                page.locator(f'[data-action="days-{days}"]').click()
+                page.locator("svg").wait_for()
+            for action in ["past", "future"]:
+                page.locator(f'[data-action="{action}"]').click()
+                if action == "past":
+                    page.locator("#metric").select_option("plan_cost")
+                    page.locator("svg").press("Home")
+                    assert "4 + 4" in page.locator("#detail").inner_text()
+                    page.locator("#metric").select_option("cost")
+                else:
+                    assert "4 + 4 hours" in page.locator(".compare").inner_text()
+                for metric in ["probe", "price", "outside", "energy", "cost"]:
+                    page.locator("#metric").select_option(metric)
+                    page.locator("svg").press("ArrowLeft")
+                    assert page.locator("main").evaluate("el=>el.scrollWidth<=el.clientWidth+1"), (
+                        width,
+                        metric,
+                    )
+                page.locator("h2").click()
+                if width in (1440, 390):
+                    page.screenshot(path=folder / f"{action}-{width}.png")
+            if page.locator("#cooling").count():
+                page.locator("#cooling summary").click()
+                assert page.locator("main").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+                page.locator("#cooling summary").click()
+            page.locator('[data-action="tune"]').click()
+            assert page.locator("dialog").is_visible()
+            if page.locator("#bands").evaluate("el=>el.open"):
+                if width in (1440, 390):
+                    page.screenshot(path=folder / f"tune-{width}.png")
+                assert page.locator("dialog").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+                page.locator("input[name=mild_eur]").fill("0.1")
+                page.locator("#bands summary").click()
+                page.locator("#bounds summary").click()
+            page.locator("#pauses summary").click()
+            for key, value in (
+                ("pause_limit", "30"),
+                ("pause_buffer", "0.3"),
+                ("pause_cents", "2"),
+            ):
+                page.locator(f"input[name={key}]").fill(value)
+            assert page.locator("dialog").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+            page.locator("#pauses summary").click()
+            page.locator("input[name=spread]").fill("4")
+            page.locator("dialog .primary").click()
+            page.locator("#notice").get_by_text("Settings saved", exact=False).wait_for()
+            if width < 950:
+                page.locator("#zone").select_option("1")
+                page.locator("#zone").select_option("0")
+            print(width, "ok")
+        page.evaluate("""() => {
+            const panel=document.querySelector("heatshift-panel")
+            panel.zone.mode="tariff"
+            panel.zone.data.published_quarters=135
+            panel.render()
+        }""")
+        page.get_by_text("Tariff · preview only").wait_for()
+        assert "33.75 h" in page.locator(".profile").inner_text()
+        toggle.click()
+        page.locator("[role=switch][aria-checked=false]").wait_for()
+        assert not errors, errors
+        browser.close()
+
+
+if __name__ == "__main__":
+    run(Path(sys.argv[1]))

@@ -1,0 +1,132 @@
+# HeatShift
+
+A local Home Assistant custom integration for price-aware heating. Each thermostat is a zone. The integration records the controlled probe, optional room air, outdoor temperature, setpoint and demand, learns a thermal response and suggests temperature targets in 15-minute intervals. Automatic control is opt-in. The thermostat regulates heat locally. Savings can also preview timed pauses on resistive circuits.
+
+## Install with Home Assistant Marketplace or HACS
+
+[Open HeatShift in HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=frwickst&repository=ha-heatshift&category=integration)
+
+1. Use Home Assistant Core 2026.12 or later. Open **Marketplace** or **HACS** and add `https://github.com/frwickst/ha-heatshift` as a custom repository of type **Integration**.
+2. Download HeatShift and restart Home Assistant when prompted. For manual installation, copy only `custom_components/heatshift` into your configuration directory under `custom_components/` and restart.
+3. Go to **Settings → Devices & services → Add integration → HeatShift**. Add one zone per thermostat. Choose the correct feedback type, outdoor thermometer and Nord Pool price sensor. Enter the normal target without any temporary boost or setback.
+4. Keep **Allow manual arming** and **Permit timed HVAC Off in Savings** off. You can finish setting up every zone with HeatShift off.
+
+### Master switch
+
+**HeatShift starts off.** Open **HeatShift** in the administrator sidebar to see the master switch and configured zones. While off, HeatShift skips learning, forecasts and new heating commands. The master is session-only. Restarting Home Assistant or unloading the last zone turns it off.
+
+Turning on the master starts observation. It never arms a thermostat. Each zone still requires an active profile, separate permission and explicit arming. Turning off the master disarms all zones. An owned pause or setpoint from earlier operation may still need to be restored, including after a restart. Manual target changes take priority.
+
+The guide and optional dashboard card are served locally under `/heatshift-assets/`. For a dry run, keep automatic control off and compare forecasts with actual temperatures before changing an existing schedule.
+
+## HeatShift sidebar
+
+The admin sidebar appears when the integration loads. Add a zone, review suggested sources and specify the usual target and limits. Advanced scheduling is optional. Shared sensors are suggested on later zones. Use **Tune zone** to adjust targets, independent air limits or price spread while disarmed. Use **Settings** to change sensors, costs or scheduling.
+
+- **History** covers rolling 24-hour, 7-day and 30-day windows. Charts group readings into 15-minute, 3-hour or 12-hour intervals. Hover, touch or focus a graph and press left or right to inspect an interval. Priced coverage is the percentage of expected five-minute samples with both energy and tariff data. Partial totals omit gaps. Outside-range minutes include either a probe or an air limit breach, counted once per interval. Journal history uses the selected limits and current power calibration. Recorded quotes retain their own fees.
+- **Forecast** covers contiguous prices up to 24 hours, from the start of the current quarter. Compare the plan with usual targets including away and night settings. These estimates do not reproduce another automation. The panel explicitly shows extra cost when maintaining comfort costs more.
+- **Power** for resistive heating can be inferred locally from a demand percentage plus one to three high-frequency house or phase power sensors. Choose individual phases where possible and leave watts and multiplier at zero. The integration uses five days of Recorder data and checks again daily or on Retrain. No test heating is triggered. Inspect matched pulses before trusting the cost. Unmatched circuits keep monetary forecasts blank. If already known, enter rated watts and a verified multiplier together. Use a dedicated meter for heat pumps.
+- **Dashboard entities** include reported demand, heating watts, estimated circuit rating, observed target, outdoor temperature, c/h cost rate, daily energy and cost, priced coverage, observed and out-of-range minutes, current limits, forecast energy and cost, usual cost, signed difference, prediction errors and pulse diagnostics. Use History Graph with the generated sensor IDs. The Recommended target sensor's schedule includes per-interval prices, temperatures, energy, cost, baseline and comfort data. Large schedules are omitted from Recorder.
+
+## Savings profile
+
+Open **HeatShift → Tune zone → Savings profile**. Review the existing thermostat and room limits, save while disarmed, then open Forecast. Selecting this profile never arms automatic control. Turning it off from the panel returns to Advisory. Selecting another profile through HA also disarms Savings. A separate air sensor and validated room model are required for floor feedback. Ambient thermostats use their own temperature. All zones require calibrated power or a fitted dedicated meter.
+
+| Room-air preference | Initial setting |
+| --- | --- |
+| Preferred temperature | 21°C |
+| Usual room range | 20–22°C |
+| Upper limit when buying heat early | 24°C |
+| Mild reduction | 19°C for at least €0.10 extra per zone |
+| Deep reduction | 18°C for at least €0.50 extra per zone, adjustable down to 17°C |
+| Price peak | More than 3 c/kWh above the local day’s available average |
+
+All entries in this table are editable. A temperature limit is permission to drift, not a command to reach that temperature. Floor setpoints and device limits remain separate. Existing limits take priority, so a 19°C air minimum rules out an 18°C dip. Check the actual meaning of each thermostat probe before changing limits.
+
+The planner compares purchase cost across the published price horizon, allowing up to 24 hours. Preheating requires a later price rise and an expected cost advantage over both a plan without discretionary preheating and usual settings. It accounts for the predicted loss of heat through the fitted temperature response. Cooler plans must clear the incremental threshold relative to warmer alternatives as well as against the usual target schedule. Savings tests use euros per zone per rolling plan. The first two hours after a peak allow recovery toward the normal band. Automatic control is blocked if the observed room is outside the absolute envelope or the predicted room cannot respect the limits within the review tolerances.
+
+**Savings after recovery** subtracts estimated extra recovery cost from the raw forecast difference. The allowance estimates four additional hours at usual targets using the last forecast outdoor conditions and the highest of zero, the mean price and the last quote. It is an estimate beyond the forecast. **Forecast cost** still covers only published intervals. Repeated estimates overlap. The panel also reports predicted minimum and maximum room air, preheating duration, minutes below the normal minimum and the selected band. Per-interval room limits are available on the Recommended target schedule. The history view uses the fixed configured probe and air limits.
+
+## Tariff preview
+
+Choose **tariff** on a disarmed zone's **Profile** entity. Open **HeatShift → Forecast** to compare static, 4 + 4 and the economic plan. The preview needs a calibrated resistive load, a trained temperature model and usable room feedback. It cannot be armed. Select **advisory** to leave it. Installing the update does not widen any limits or change the selected profile.
+
+The planner compares the cost of heating in each quarter with storing heat for later and paying for recovery. It considers the remaining day and tomorrow once complete prices are present. The displayed comparison still uses at most 24 hours. It can suggest changes every quarter regardless of the discretionary hold and price spread used by other profiles. The temperature checks are estimates. Review the projected temperatures and limits before drawing conclusions. See [the winter study](docs/winter.md) for experiments with hypothetical bounds.
+
+## Three comparable costs
+
+**Forecast** shows three paths from the same observation over the same published prices. Static holds the usual target, even during away and night settings. The 4 + 4 comparison reproduces the Finnish schedule. It reserves four disjoint one-hour blocks with the lowest total price, excludes the last hour for boosts and then selects four expensive hours from the remainder. Each block can start on any quarter. The fixed offsets are +1.5°C and −1°C. The third path uses the selected integration profile, including configured setbacks and planned pauses. Its cost is the existing Forecast heating cost entity. A separate reserve estimates recovery beyond the quoted horizon.
+
+**History → Compare costs** uses a new private journal. It records the first modeled plan at the start of each quarter with calibrated power and complete local-day prices. Static, 4 + 4 and planned setpoints advance independent simulated temperatures. All restart from observed conditions at midnight, following a missing interval or a change of profile or usual target. Paused quarters model zero heating and the projected cooling state. The summary counts only completed matching quarters. Installation starts an empty comparison history. Selecting a time period never adds overlapping full forecasts.
+
+Sensors expose the forecast costs, the three modeled costs today, differences against each alternative and the number of matched minutes today. Positive values mean the integration costs less. A negative value means it costs more. A gap means insufficient evidence. The separate heating cost today sensor uses observed power or estimated demand. A simulated saving is a counterfactual, even when control is armed.
+
+See [the offline winter simulator](docs/winter.md) for multi-zone comparisons, data inputs and reproducibility.
+
+## Stored heat and timed pauses
+
+In **HeatShift → Forecast** with Savings selected, expand **Cooling forecast**. Read the expected probe and room temperatures for each supported quarter hour without heat. A crossing beyond the forecast is unknown. A validated horizon describes past prediction accuracy and can shrink with new data. The available window includes a margin for sensor error and time to feel renewed heat.
+
+- **Charge** raises the target before a more expensive period.
+- **Maintain** keeps the thermostat in heat mode, possibly at a reduced target.
+- **Coast** requests Off for a fixed time, then requests Heat. The schedule shows a power symbol and an Off label. In History a marker indicates a five-minute sample during an owned pause. Meter or demand readings determine recorded cost independently.
+
+The plan compares one potential pause with the Savings setpoint plan. Extra savings include the cost of preheating and estimated catch-up. The forecast assumes zero heating energy during an Off interval. A zero demand reading cannot prove zero watts. Use a dedicated meter to check actual energy. The estimated electricity for the available window is a separate quantity from the optional stored thermal energy estimate, which requires calibrated capacity.
+
+Under **Tune zone → Heating pauses**, set the maximum duration in 15-minute steps (default 30, maximum 120, zero disables), minimum additional saving (default 1 cent per pause) and temperature margin (default 0.2°C). The model may require a larger margin or skip a peak. Forecasts are revised as conditions change. Do not add savings from overlapping forecasts.
+
+**Device control is disabled by default.** Keep it disabled unless the thermostat controls a resistive circuit and you have verified local protections, temperature and power reporting in Off, restoration to Heat and an independent means of resuming heat during a Home Assistant outage. An outage can leave a thermostat off indefinitely. A supported mode alone does not establish these properties. Never enable timed Off for a heat pump. If verified, the additional checkbox is **Permit timed HVAC Off in Savings** under Scheduling and controls. This does not arm the zone. Disable competing schedules before any control test.
+
+While paused, Home Assistant checks the device each minute and attempts early restoration on missing inputs, changed prices, temperature limits or continued heat demand. Manual mode changes disarm control. The journal keeps a pending restoration across a restart. Confirm restoration on the device before deleting a zone or changing its inputs.
+
+## Zone inputs
+
+| Input | Meaning |
+| --- | --- |
+| Thermostat | A single-target Celsius climate entity with a heat mode, current temperature, target and device limits. A device step is preferred. The fallback is 0.5°C. |
+| Floor | The controlled temperature and all three setpoint limits apply to the floor. Use an optional independent air sensor for separate air boundaries. |
+| Room | Use when the thermostat targets air temperature, including an ambient-mode floor thermostat or radiator. |
+| Heat pump | A room thermostat already in heating mode. Automatic control needs validated dedicated meter input and rated electric watts. Only temperature is adjusted. There is no compressor, fan, cooling or mode control. |
+| Outdoor | Required Celsius sensor. Optional hourly HA weather supplies forecast temperature and UV as a solar proxy. When absent, the model persists measured outdoor temperature. |
+| Prices | Sensor with timestamped `raw_today` and optional `raw_tomorrow` lists. Each item must have timezone-aware start, end and numeric value. Supported durations are 15, 30 and 60 minutes. Supported units include c/kWh, EUR/kWh and EUR/MWh. The built-in Nord Pool current-only entity needs a compatible forecast sensor. |
+| Fees | Add the per-kWh portion of fees missing from the source in cents. Include taxes only once. |
+| Demand | Optional measured controller request in percent. It has no direct conversion to metered energy. |
+| Meter | Optional dedicated electrical power in W or kW. Enter the circuit rating in W. Do not select a fixed nominal 0/1 W placeholder or the whole-house meter. |
+| Capacity | Optional independently calibrated usable kWh per probe degree. The heat estimate multiplies this by positive probe excess above the lower bound. Zero hides the estimate. |
+| Occupancy | Optional home zone, presence sensor, person, device tracker or boolean. A nonempty zone, home or on means occupied. Off, not_home or zero means away. Unrecognized or missing readings leave the usual profile in effect. |
+| Household load | Optional W or kW sensor. A positive household limit also requires rated circuit watts. Use the same meter and limit for coordinated zones. |
+| Night | Local start and end hours can wrap midnight. A zero reduction disables the night schedule. Away reduction takes precedence. |
+
+## Operating the integration
+
+- **Learning** collects observations and presents a balanced forecast once validated. **Advisory** shows the balanced plan without controlling the device. **Manual** continues sampling with planning suspended.
+- **Comfort**, **Balanced** and **Economy** progressively increase the weight of price relative to temperature deviation. **Away** applies the configured reduction. Each can be previewed with the switch off.
+- **Retrain** refits the local model on demand. A normal refit runs every six hours and at startup. The status shows why suggestions may be held back. Prediction errors are mean absolute errors in °C, evaluated on historical windows conditional on the actual targets. They describe the model's response accuracy, not the accuracy of the proposed policy or a statistical confidence interval.
+- The **Recommended target** sensor includes a proposed schedule. Each element contains UTC epoch seconds, the proposed target, the probe forecast at the end of the interval and the interval price with fees. Time above target estimates minutes until the probe reaches the usual target or the room reaches its lower bound while using the lowest allowed setpoint.
+- Forecast electricity and cost require calibrated resistive demand or a rated circuit meter and a matching fitted model. Positive cost difference means the estimate for the plan is lower than for the usual profile over the current horizon. These are rolling projections. Do not sum successive forecasts.
+
+## Opting into control
+
+Review the sensor roles, comfort limits, device limits, normal target, historical errors and recommendations in different weather. Keep equipment protections enabled. One controller should own each target. Exclude that zone from other setpoint automations before testing live control. Do not arm a zone if you cannot verify its sensor placement or normal temperature.
+
+Set the thermostat to heat at its usual target. Enable **Allow manual arming** in the entry settings, choose an active profile and then turn on **Automatic control** on the zone device. By default the integration changes only the temperature setpoint. Timed Off requires its own separate opt-in. A change to the target outside the integration disarms it on the next sample. Switching off, selecting a passive mode, unloading or stopping restores the prior target if it is still owned. Pending restoration is journaled and retried after temporary unavailability. Loss of communication or power can leave an applied target in place. Check it directly after an outage, particularly before removing an entry. Re-arming is manual after a restart.
+
+The household limit is a planning aid. It reserves rated watts for competing increases in the same interval and can defer increases or request a setback. Comfort recovery takes priority. It cannot guarantee an electrical limit, observe every appliance transient or coordinate an EV charger directly.
+
+## Optional dashboard
+
+In Dashboard resources register `/heatshift-assets/heatshift-card.js` as a JavaScript module. Add a manual card using the actual Recommended target entity for the zone.
+
+```yaml
+type: custom:heatshift-card
+entity: sensor.living_room_heating_recommended_target
+title: Living room
+```
+
+The example entity ID depends on the zone name. Each bar represents a quarter hour. Orange marks a target above normal and teal a target below normal. Arrows group continuous runs. A power symbol marks an explicit pause. Tap the title for sensor details. Resources and existing dashboards are never edited automatically.
+
+## Data handling
+
+The integration has no telemetry client or external service. It uses existing HA entities and optionally requests the hourly forecast from the selected HA weather provider. That provider retains its own network behavior. The journal lives in `.storage/heatshift_<entry_id>.sqlite` under the HA config directory. It can contain occupancy, price, temperature and power history. Include it in your local privacy and backup policy. Home Assistant backups may include the file. Removing the entry deletes that entry's journal. The standard HA recorder is independent.
+
+For implementation details, testing and reproducible evaluation, see [the engineering notes](docs/engineering.md).

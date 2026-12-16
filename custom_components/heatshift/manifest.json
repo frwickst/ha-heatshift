@@ -1,0 +1,24 @@
+{
+  "domain": "heatshift",
+  "name": "HeatShift",
+  "after_dependencies": [
+    "recorder",
+    "weather"
+  ],
+  "codeowners": [
+    "@frwickst"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "climate",
+    "http",
+    "panel_custom",
+    "websocket_api"
+  ],
+  "documentation": "https://github.com/frwickst/ha-heatshift#readme",
+  "integration_type": "helper",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/frwickst/ha-heatshift/issues",
+  "requirements": [],
+  "version": "1.6.0"
+}
