@@ -126,6 +126,34 @@ def run(folder):
         assert "23.0°C" in page.locator(".timing").inner_text()
         page.evaluate("""() => {
             const panel=document.querySelector("heatshift-panel")
+            window.originalArmed=panel.zone.armed
+            panel.zone.armed=false
+            panel.r.enabled=true
+            panel.zone.data.learning={observations:62, quarters:19, examples:15, windows:0,
+              earliest:panel.r.now+177300,next_fit:panel.r.now+2400,relay_windows:7,
+              changes:0, eligible:true}
+            panel.render()
+        }""")
+        assert "62 readings" in page.locator(".learning").inner_text()
+        assert page.locator(".learning progress").count() == 2
+        assert page.locator(".learning").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        page.locator("[data-action=guide-start]").click()
+        page.locator(".learning").screenshot(path=folder / "learning-320.png")
+        page.evaluate("""() => {
+            const panel=document.querySelector("heatshift-panel")
+            panel.zone.guided={attempts:1}
+            panel.render()
+        }""")
+        assert page.locator("[data-action=guide-stop]").count() == 1
+        page.evaluate("""() => {
+            const panel=document.querySelector("heatshift-panel")
+            delete panel.zone.guided
+            panel.zone.armed=window.originalArmed
+            panel.r.enabled=false
+        }""")
+        page.evaluate("""() => {
+            const panel=document.querySelector("heatshift-panel")
             const z=panel.zone
             const base=z.settings.base
             z.data={...window.original,energy:5.76,cost:0.576,schedule:Array.from({length:192},(_,i)=>({

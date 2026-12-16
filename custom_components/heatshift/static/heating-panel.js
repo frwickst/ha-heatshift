@@ -102,6 +102,12 @@ main .box h3,main section{min-width:0;overflow-wrap:anywhere}
 .hour:hover,.hour:focus{outline:1px solid white;outline-offset:0}
 .energy-key{flex-wrap:wrap;gap:2px 6px}.energy-key small:last-child{margin-left:auto}
 .inspect{margin-top:8px;color:#ddd}.load-help{border-top:1px solid var(--border);padding-top:10px;margin-top:14px}
+.learn-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:12px 24px;margin:16px 0}
+.learn-meter{font-size:13px}.learn-meter progress{display:block;width:100%;height:6px;margin-top:8px;appearance:none;border:0;border-radius:3px;background:var(--border);accent-color:#8dc7b6}
+.learn-meter progress::-webkit-progress-bar{background:var(--border);border-radius:3px}
+.learn-meter progress::-webkit-progress-value{background:#8dc7b6;border-radius:3px}
+.learn-action{margin-top:14px;border-top:1px solid var(--border);padding-top:12px;font-size:14px}
+.learn-action button{display:block;margin-top:10px}.learning strong{font-size:14px}
 .load-help p{margin:6px 0}.timing{margin-top:14px}.timing>.row{flex-wrap:wrap}.timing p{margin-top:6px}
 @media(max-width:800px){.home-day{padding-right:0}.home-day+.home-day{padding:14px 0 0;margin-top:14px;border:0;border-top:1px solid var(--border)}.hourly{height:92px}}
 @media(max-width:400px){.energy-key small{font-size:11px}.load-chart{grid-template-columns:16px minmax(0,1fr)}}
@@ -206,7 +212,47 @@ class HeatShiftPanel extends HTMLElement{
      await this.load(this.zone?.id)
    }
  }
+ async guided(start){
+   const z=this.zone
+   if(start&&!window.confirm(`Start guided learning for ${z.name}? HeatShift may adjust this floor target by 0.5°C for up to one hour at a time, twice. Balanced automatic control starts once validation passes. You can stop it with the zone’s Automatic control switch.`))return
+   const b=this.root.querySelector("[data-action^=guide-]")
+   if(b)b.disabled=true
+   try{
+     await this.h.callWS({type:"heatshift/guided_learning",zone:z.id,enabled:start})
+   }catch(err){
+     window.alert(err.message||"Unable to change guided learning.")
+   }finally{await this.load(z.id)}
+ }
+ learning(d,z){
+   const l=d.learning,g=z.guided
+   if(!l)return g?`<div class="box timing"><h3>Guided learning</h3><button data-action="guide-stop">Stop guided learning</button></div>`:""
+   const meter=(title,count,goal)=>`<div class="learn-meter"><div class="row"><span>${title}</span><b>${count} / ${goal}</b></div><progress aria-label="${title}" value="${Math.min(goal,count)}" max="${goal}"></progress></div>`
+   const enough=l.earliest!=null&&l.earliest<=this.r.now
+   const pending=[]
+   if(!l.excited){
+     if(l.changes<4)pending.push("Waiting for target changes. One rise and one fall can suffice with a validated relay response.")
+     else if(l.training_changes<4)pending.push("Some changes are still in the validation period. They can enter training as more readings arrive.")
+     else pending.push("The model still needs a clearer response to higher and lower targets.")
+   }
+   if(d.validation_count>=48&&!l.probe_valid&&!(d.error<=.6&&d.error<d.persistence))pending.push("The floor prediction needs to beat holding the last reading and stay within 0.60°C mean error.")
+   if(l.air_checks>=48&&l.air_valid===false)pending.push("Room air error must be at most 0.60°C and within 0.05°C of holding the last reading or better.")
+   const active=g?.until?`Test at ${num(d.observed_target,1,"°C")} · ends by ${this.when(g.until)}`:g?`${g.attempts} of 2 tests started · automatic control after validation`:"Observation only"
+   const when=enough?"Enough history for a validation attempt":l.earliest?"Earliest validation · "+this.when(l.earliest):"Waiting for continuous readings"
+   return `<section class="box timing learning">
+     <div class="row"><h3>Learning progress</h3><small>${num(l.observations/12,1," h")} observed</small></div>
+     <p>${l.observations} readings · ${l.quarters} complete 15 min intervals</p>
+     ${l.recovered?`<p>Includes ${num(l.recovered/12,1," h")} from Recorder with the current room sensor.</p>`:""}
+     <div class="learn-grid">${meter("Training examples",l.examples,96)}${meter("Two-hour windows",l.windows,48)}</div>
+     <strong>${when}</strong>
+     <p>Next model check · ${this.when(l.next_fit)}. Gaps and accuracy checks can delay completion.</p>
+     <p>${l.changes} target changes · ${l.relay_valid?"Relay response validated":l.relay_windows+" relay windows"} · ${d.validation_count||0} predictions checked</p>
+     ${pending.map(x=>`<p>${x}</p>`).join("")}
+     <div class="learn-action"><b class="${g?"mint":""}">${active}</b>
+     ${g?`<button data-action="guide-stop">Stop guided learning</button>`:l.eligible&&!z.armed&&!z.resuming?`<p>Up to two one-hour tests at ±0.5°C, followed by Balanced control once validated.</p><button data-action="guide-start">Start guided learning</button>`:""}</div>
+    </section>`
+ }
  clickAction(a){
+   if(a==="guide-start"||a==="guide-stop")return this.guided(a==="guide-start")
    if(a==="master")return this.toggleMaster()
    if(!a)return
    if(a==="settings"||a==="back"||a.startsWith("edit-")){
@@ -549,7 +595,8 @@ class HeatShiftPanel extends HTMLElement{
   if(this.preferences&&this.r.defaults)return this.settingsPage(header)
   const on=this.r.enabled===true
   const arming=zones.filter(item=>item.armed).length,pending=zones.filter(item=>item.resuming).length
-  const summary=[arming?arming+(arming===1?" zone":" zones")+" under automatic control":"",pending?pending+" waiting to resume":""].filter(Boolean).join(" · ")
+  const guided=zones.filter(item=>item.guided).length
+  const summary=[guided?guided+" in guided learning":"",arming?arming+(arming===1?" zone":" zones")+" under automatic control":"",pending?pending+" waiting to resume":""].filter(Boolean).join(" · ")
   header+=`<section class="master"><div><strong>HeatShift · ${on?"On":"Off"}</strong><p>${on?(summary||"Observation only · Automatic control is off"):"Read-only preview · No background learning or thermostat commands."}</p></div><button role="switch" aria-label="Enable HeatShift" aria-checked="${on}" data-action="master"><span></span></button></section>`
   if(!z&&zones.length){this.root.innerHTML=header+`<p>Restart Home Assistant to finish updating HeatShift, then refresh this page.</p></main>`;return}
   if(!z){this.root.innerHTML=header+`<h2>Connect a thermostat</h2><p class="notice">Add a zone to start learning from local history.</p><a href="${add}">Add zone</a></main>`;return}
@@ -574,10 +621,10 @@ class HeatShiftPanel extends HTMLElement{
   const message=!d.schedule?.length?`Plan pending · ${html(d.status)}. Check the sensor inputs and recent target changes. A forecast needs a validated temperature response and two hours of prices.`:
    `${html(d.action)} · ${d.phase==="Coast"?"Heating off":num(d.target,1,"°C")} recommended now. ${d.weather?"Hourly weather included.":"Outdoor temperature held constant."}`
   this.root.innerHTML=header+`<div class="shell">
-    <aside>${on?group:""}<div class="tag">Zones · ${zones.length}</div>${zones.map(v=>`<button class="zone" aria-pressed="${z.id===v.id}" data-action="id-${html(v.id)}"><div class="row"><span>${html(v.name)}</span><span>${num(v.data.probe??v.current,1,"°")}</span></div><small>${on?eur(v.data.cost_today)+" today · ":""}${v.data.status==="disabled"?"Read only":html(v.data.status)}</small></button>`).join("")}<a href="${add}">＋ Add zone</a></aside>
+    <aside>${on?group:""}<div class="tag">Zones · ${zones.length}</div>${zones.map(v=>`<button class="zone" aria-pressed="${z.id===v.id}" data-action="id-${html(v.id)}"><div class="row"><span>${html(v.name)}</span><span>${num(v.data.probe??v.current,1,"°")}</span></div><small>${on?eur(v.data.cost_today)+" today · ":""}${v.guided?"Guided learning":v.data.status==="disabled"?"Read only":html(v.data.status)}</small></button>`).join("")}<a href="${add}">＋ Add zone</a></aside>
     <section>
     <div class="mobile pair"><select id="zone" aria-label="Zone">${zones.map(v=>`<option value="${html(v.id)}" ${v.id===z.id?"selected":""}>${html(v.name)}</option>`).join("")}</select><a href="${add}">＋ Add zone</a></div>
-    <div class="row" style="margin-top:10px"><div><h2>${html(z.name)}</h2><p><span class="mint">${html(d.status)}</span> · ${z.armed?"Control on":z.resuming?"Resume pending":"Control off"}<br class="mobile"><span class="sep"> · </span>${z.kind==="floor"?"Floor":"Room"} ${num(d.probe,1,"°C")}${d.air!=null?` · Air ${num(d.air,1,"°C")}`:""}</p></div><button data-action="tune">Tune zone</button></div>
+    <div class="row" style="margin-top:10px"><div><h2>${html(z.name)}</h2><p><span class="mint">${html(d.status)}</span> · ${z.guided?"Guided learning":z.armed?"Control on":z.resuming?"Resume pending":"Control off"}<br class="mobile"><span class="sep"> · </span>${z.kind==="floor"?"Floor":"Room"} ${num(d.probe,1,"°C")}${d.air!=null?` · Air ${num(d.air,1,"°C")}`:""}</p></div><button data-action="tune" ${z.guided?"disabled":""}>Tune zone</button></div>
     ${!on?`<p class="notice">${this.r.recorder_history?"Includes local Recorder history. ":""}Read-only setpoint simulation · Outdoor temperature held constant, with no timed pauses or thermostat commands.</p>`:""}
     ${z.external?.external_heat?`<details class="notice"><summary>${html(this.h.states?.[z.external.external_heat]?.attributes?.friendly_name||z.external.external_heat)} · ${html(d.external_status||"Waiting")}${d.external_temperature!=null?" · "+num(d.external_temperature,1,"°C"):""}</summary>
     <p>${["Heating","Residual heat"].includes(d.external_status)?z.external.external_drying?"Floor drying · Usual target "+num(s.base,1,"°C")+". Temperature and power limits apply.":"Price boosts paused. Comfort limits still apply.":d.external_status==="Unavailable"?"No heat assumed. Missing readings are excluded from learning.":"Boosts follow the normal plan."}</p>
@@ -585,7 +632,7 @@ class HeatShiftPanel extends HTMLElement{
     ${d.external_peak_rise!=null?`<p>Median peak rise within an hour after switch-off · ${num(d.external_peak_rise,2,"°C")} across ${d.external_stops} sessions with a steady target. Other heat gains can contribute.</p>`:""}
     <p>${d.external_delta!=null?"Median difference from forecast in the first eligible hour · "+(Math.abs(d.external_delta)<0.005?"under 0.01°C":(d.external_delta>0?"+":"")+num(d.external_delta,2,"°C"))+". Other heat gains can contribute.":"A validated model and three sessions with a stable target are needed for a one-hour estimate."}</p></details>`:""}
     <div id="notice" role="status" class="mint"></div>
-    ${this.zonePlan(d,z)}
+    ${on&&(z.guided||d.learning&&(!d.learning.probe_valid||d.learning.air_valid===false)&&["learning","room model uncertain"].includes(d.status))?this.learning(d,z):this.zonePlan(d,z)}
     <nav><div class="tabs">${tab("past",!f,"History")}${tab("future",!!f,"Forecast")}</div>${f?`<p>${span}</p>`:`<div class="tabs">${[1,7,30].map(day=>tab("days-"+day,this.days===day,day===1?"24 h":day+" days")).join("")}</div>`}</nav>
     ${x.energy==null?`<div class="metrics">${tile("Usual target",num(s.base,1,"°C"),z.kind==="floor"?"Floor":"Room")}${tile(f?"In 2 hours":"Current probe",num(f?rows[7]?.probe:d.probe,1,"°C"),f?"Temperature forecast":"Thermostat")}${tile("Outside range",num(minutes,0," min"),f?"Forecast":num(x.observed/60,1," h observed"))}</div><p class="notice">${d.power_method==="Uncalibrated"?"Zone kWh and cost need a circuit meter or a calibrated power estimate. The home graph uses the main meter.":"No zone power data for this interval."}</p>`:`<div class="metrics">${tile(f?"Forecast cost":"Estimated cost",eur(x.cost),money,"orange")}${tile("Electricity",num(x.energy,2," kWh"),html(d.power_method||"No data"))}${f?tile(diff<0?"Extra cost":"Potential saving",eur(diff==null?null:Math.abs(diff)),"vs usual target",diff>0?"mint":""):tile("Outside range",num(minutes,0," min"),num(x.observed/60,1," h observed"))}</div>`}
     <div class="box chart"><div class="tools"><h3>${f?"Planned heating":"Recorded history"}</h3><select id="metric" aria-label="Graph metric">${Object.entries(labels).filter(([v])=>v!=="plan_cost"||!f).map(([v,n])=>`<option value="${v}" ${v===this.metric?"selected":""}>${n}</option>`).join("")}</select></div>
@@ -619,7 +666,7 @@ class HeatShiftPanel extends HTMLElement{
     </div>`:""}
     <div class="explain"><div class="box"><h3>Comfort</h3><p>${z.kind==="floor"?"Floor":"Room"} ${num(s.low)}–${num(s.high)}°C · Usual ${num(s.base)}°C${s.air_low!=null?`<br>Air ${num(s.air_low)}–${num(s.air_high)}°C`:""}</p><p>${message}</p>
     <p>2 h prediction error ${num(d.error,2,"°C")}</p>
-    <details><summary>Learning progress</summary><p>${d.model_samples??0} training intervals · ${d.validation_count??0} validation windows. The probe needs 48 windows and a lower error than holding the last reading (${num(d.persistence,2,"°C")}).</p><p>${d.horizon??rows.length} price intervals available. Recommendations require eight or more.</p></details></div>
+    ${on&&(z.guided||d.learning&&(!d.learning.probe_valid||d.learning.air_valid===false)&&["learning","room model uncertain"].includes(d.status))?"":`<details><summary>Learning progress</summary><p>${d.model_samples??0} training intervals · ${d.validation_count??0} validation windows. The probe needs 48 windows and a lower error than holding the last reading (${num(d.persistence,2,"°C")}).</p><p>${d.horizon??rows.length} price intervals available. Recommendations require eight or more.</p></details>`}</div>
     <div class="box"><h3>${html(d.power_method||"Awaiting data")}${d.circuit_w?` · ${num(d.circuit_w,0," W")}`:""}</h3>
     ${d.power_method==="Relay estimate"?`<p>Live power uses the relay. The planner still uses its own demand model.</p>`:""}
     <p>${d.power_method==="Uncalibrated"?"Use Settings → Manage thermostats to check demand and power meters. Observation is required for automatic calibration.":`Costs use available readings and configured fees. ${f?"The comparison uses your normal targets, including setbacks. Savings are simulated.":"Relay history keeps the load used at the time. Demand estimates use the current calibration. Unpriced gaps are excluded."}`}</p>
@@ -649,7 +696,7 @@ class HeatShiftPanel extends HTMLElement{
     ${"minimum" in s?`<details><summary>Price and timing</summary>
     ${Object.entries({minimum:"Hold · 15 min intervals",fee:"Extra fee · c/kWh",night_start:"Night starts · hour",night_end:"Night ends · hour",night_drop:"Night reduction · °C",away_drop:"Away reduction · °C"}).map(([k,v])=>field(k,v,s[k])).join("")}
     <label class="choice"><span class="row">Skip boosts from 23:00<input type="checkbox" name="no_late_boost" ${s.no_late_boost?"checked":""}></span></label></details>`:""}<p id="err" role="alert">${z.armed?"Disarm before editing.":"Saving updates this zone. It does not enable heating."}</p>
-    <div class="row"><a href="${manage}">Thermostats ↗</a><button type="submit" class="primary" ${z.armed||z.resuming?"disabled":""}>Save changes</button></div></form></dialog></main>`
+    <div class="row"><a href="${manage}">Thermostats ↗</a><button type="submit" class="primary" ${z.guided||z.armed||z.resuming?"disabled":""}>Save changes</button></div></form></dialog></main>`
   this.setupHeat(z)
   for(const bar of this.root.querySelectorAll(".hour")){
     bar.onfocus=bar.onpointerenter=bar.onclick=()=>bar.closest(".home-day").querySelector(".inspect").textContent=bar.title

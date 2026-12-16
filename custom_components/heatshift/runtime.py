@@ -12,7 +12,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
-from . import comparison, external, tariff
+from . import comparison, external, learning, tariff
 from .calibration import from_recorder
 from .coast import assess
 from .const import DEFAULTS, DOMAIN, SOURCES
@@ -66,6 +66,7 @@ class Master:
             for zone in zones:
                 zone.armed = False
                 zone.resuming = False
+                zone.guide = None
             if value:
                 try:
                     await self.saved.set_master(True)
@@ -117,6 +118,9 @@ class Zone(DataUpdateCoordinator):
         self.forecast = {}
         self.last_weather = None
         self.last_train = None
+        self.guide = None
+        self.evidence = {}
+        self.progress = {}
         self.last_slot = None
         self.last_write = None
         self.last_sample = None
@@ -155,7 +159,9 @@ class Zone(DataUpdateCoordinator):
         ):
             self.calibration = meta.get("calibration")
             self.last_check = meta.get("cal_time")
-        self.allow_backfill = not meta.get("since")
+        self.cutoff = meta.get("since", 0)
+        self.archive = []
+        self.allow_backfill = not self.cutoff
         self.owned = meta.get("owned")
         self.pause.record = meta.get("pause")
         self.mode = meta.get("mode", "learning")
@@ -172,6 +178,12 @@ class Zone(DataUpdateCoordinator):
                 and self.cfg.get("price")
                 and self.cfg.get("outside")
             )
+            stored = self.master.saved.guides.get(uid)
+            if stored and self.resuming:
+                if stored.get("identity") == self.guide_identity():
+                    self.guide = dict(stored)
+                else:
+                    self.resuming = False
             if selected and not self.resuming:
                 await self.master.saved.select(uid)
             if self.hass.state is CoreState.running:
@@ -199,14 +211,21 @@ class Zone(DataUpdateCoordinator):
         else:
             self.show_disabled()
 
+    def guide_identity(self):
+        return {
+            key: self.cfg.get(key)
+            for key in (*SOURCES, "base", "low", "high", "air_low", "air_high", "external_heat")
+        }
+
     @property
     def requested(self):
-        return self.armed or self.resuming
+        return self.armed or self.resuming or self.guide is not None
 
     async def save_selection(self):
         await self.master.saved.select(
             self.entry.entry_id,
             self.cfg["thermostat"] if self.requested and self.master.enabled else None,
+            self.guide,
         )
 
     async def retry_start(self, when):
@@ -235,6 +254,30 @@ class Zone(DataUpdateCoordinator):
             return
         now = int(dt_util.utcnow().timestamp()) // 300 * 300
         rows = await self.work(self.db.samples, now)
+        if (
+            self.cutoff
+            and now - self.cutoff < 30 * 86400
+            and self.cfg.get("air")
+            and self.cfg["bootstrap"]
+            and "recorder" in self.hass.config.components
+        ):
+            # Changing sensors invalidates old samples, not the current devices' own history.
+            self.archive = await self.work(self.db.training_history, now, self.cutoff)
+            if not self.archive and now - self.cutoff < 10 * 86400:
+                from homeassistant.components.recorder import get_instance
+
+                try:
+                    inputs = {k: v for k, v in self.cfg.items() if k not in ("price", "load")}
+                    prior = await get_instance(self.hass).async_add_executor_job(
+                        backfill, self.hass, inputs, now
+                    )
+                    self.archive = await self.work(
+                        self.db.training_history, now, self.cutoff, prior
+                    )
+                except Exception:
+                    _LOGGER.warning(
+                        "Unable to rebuild zone history from current sensors", exc_info=True
+                    )
         if (
             not rows
             and self.cfg["bootstrap"]
@@ -267,6 +310,41 @@ class Zone(DataUpdateCoordinator):
             self.reservations.pop(self.entry.entry_id, None)
             return True
 
+    async def enroll(self):
+        async with self.lock:
+            cfg = self.cfg
+            if (
+                self.closed
+                or self.starting
+                or self.requested
+                or not self.master.enabled
+                or house(self.hass).updating
+                or self.owned
+                or self.pause.record
+                or not self.climate
+                or not learning.eligible(cfg, self.mode, policy(cfg, self.climate))
+                or self.data.get("status") not in ("learning", "room model uncertain")
+                or self.climate.state != "heat"
+                or self.climate.attributes.get("restored")
+                or self.climate.attributes.get("temperature") != cfg["base"]
+            ):
+                raise ValueError(
+                    "Check the profile, control permission, sensors and usual target before starting."
+                )
+            self.guide = dict(
+                started=int(dt_util.utcnow().timestamp()),
+                attempts=0,
+                identity=self.guide_identity(),
+            )
+            self.expected = cfg["base"]
+            self.notice = ""
+            try:
+                await self.save_selection()
+            except Exception:
+                self.guide = None
+                raise
+        await self.tick(force=True)
+
     async def change(self, mode=None, arm=None, retrain=False):
         async with self.lock:
             if self.closed:
@@ -277,7 +355,11 @@ class Zone(DataUpdateCoordinator):
                 raise ValueError(
                     "HeatShift is disabled. Use the master switch in the HeatShift panel."
                 )
+            if self.guide and arm is True:
+                raise ValueError("Stop guided learning first.")
             if mode is not None:
+                if self.guide and mode != self.mode:
+                    arm = False
                 if mode not in MODES:
                     raise ValueError(mode)
                 if self.mode != mode and "savings" in (self.mode, mode):
@@ -308,6 +390,7 @@ class Zone(DataUpdateCoordinator):
                 )
                 self.notice = ""
                 if not arm:
+                    self.guide = None
                     try:
                         await self.save_selection()
                     finally:
@@ -388,6 +471,7 @@ class Zone(DataUpdateCoordinator):
             self.notice = ""
 
     async def suspend(self, why):
+        self.guide = None
         self.resuming = False
         self.armed = False
         self.notice = why
@@ -409,11 +493,14 @@ class Zone(DataUpdateCoordinator):
                     if not await self.can_resume(stamp):
                         return
                     force = True
+                    if self.guide:
+                        self.resuming = False
                 await self.refresh_zone(stamp, force)
             except Exception:
                 _LOGGER.exception("Zone processing failed, disarming")
                 self.armed = False
                 self.resuming = False
+                self.guide = None
                 self.notice = "processing error"
                 self.async_set_updated_data({"status": "processing error"})
                 await self.release()
@@ -456,6 +543,7 @@ class Zone(DataUpdateCoordinator):
             or self.notice.startswith("manual")
         ):
             self.resuming = False
+            self.guide = None
             self.notice = "manual override"
             self.async_set_updated_data({"status": self.notice})
             return False
@@ -478,15 +566,24 @@ class Zone(DataUpdateCoordinator):
         ts = int(when.timestamp()) // 300 * 300
         start = ts // STEP * STEP
         cfg = self.cfg
+        if self.guide and self.owned and ts >= self.guide.get("last", 0) + 3600:
+            await self.release()
+            if self.owned:
+                await self.suspend("restore awaiting confirmation")
+                self.async_set_updated_data({"status": self.notice})
+                return
+            self.expected = self.cfg["base"]
         if self.pause.record and await self.pause.check(ts):
             if not self.armed:
                 self.async_set_updated_data(
                     {"status": self.notice, "pause_status": "restoration pending"}
                 )
             return
-        if not self.armed and self.owned:
+        if not self.requested and self.owned:
             await self.release()
         if not cfg.get("price") or not cfg.get("outside"):
+            if self.guide:
+                await self.suspend("missing source")
             self.async_set_updated_data(
                 {"status": "set electricity price and weather in HeatShift"}
             )
@@ -504,7 +601,7 @@ class Zone(DataUpdateCoordinator):
             if self.resuming:
                 self.async_set_updated_data({"status": "waiting to resume · " + reason})
                 return
-            if self.armed:
+            if self.requested:
                 await self.suspend(reason)
             self.async_set_updated_data({"status": reason})
             return
@@ -514,6 +611,7 @@ class Zone(DataUpdateCoordinator):
             self.armed = False
             self.resuming = False
             await self.forget()
+            self.guide = None
             self.notice = "manual override"
         if ts != self.last_sample:
             archive = (
@@ -523,17 +621,31 @@ class Zone(DataUpdateCoordinator):
             )
             await self.work(self.db.append, [obs], ts, None, archive)
             self.last_sample = ts
-        rowset = await self.work(
-            self.db.samples,
-            ts,
-            30 if self.last_train is None or ts - self.last_train >= 21600 else 2,
-        )
-        train = self.last_train is None or ts - self.last_train >= 21600
+        waiting = not self.validation.ready or (cfg.get("air") and not self.validation.room_ready)
+        cadence = learning.RETRY if waiting else 21600
+        train = self.last_train is None or ts - self.last_train >= cadence
+        rowset = await self.work(self.db.samples, ts, 30 if train or waiting else 2)
         await self.external.refresh(self.hass, ts, train, cfg["bootstrap"])
-        if train:
+        if train or waiting:
             paused = await self.work(self.db.pause_times, ts)
-            training = [x for x in rowset if x.ts not in paused and self.external.allowed(x.ts)]
-            self.model, self.validation = await self.work(learn, training, pol.rated_w)
+            training = [
+                x
+                for x in self.archive + rowset
+                if ts - 30 * 86400 <= x.ts <= ts
+                and x.ts not in paused
+                and self.external.allowed(x.ts)
+            ]
+            self.progress = await self.work(learning.coverage, training, ts, bool(cfg.get("air")))
+            self.progress["recovered"] = sum(x.ts <= self.cutoff for x in training)
+        if train:
+            self.model, self.validation, self.evidence = await self.work(
+                learning.train,
+                self.db,
+                training,
+                ts,
+                pol,
+                cfg["kind"] == "floor" and not cfg.get("meter"),
+            )
             self.cooling = await self.work(learn_cooling, training, self.model, pol.rated_w)
             if self.external.entity:
                 cache = await self.work(
@@ -634,6 +746,46 @@ class Zone(DataUpdateCoordinator):
                 self.response_key = key
             if not block and not self.response:
                 block = "learning thermostat response"
+        if self.guide:
+            if (
+                not self.master.enabled
+                or not learning.eligible(cfg, self.mode, pol)
+                or not supports(pol, cl)
+                or (not self.owned and abs(obs.target - pol.base) > 0.05)
+            ):
+                await self.suspend("learning conditions changed")
+            elif self.owned and not learning.conditions(obs, pol, slots):
+                await self.suspend("learning test stopped")
+            elif not block and not self.owned and ts >= self.guide.get("last", 0) + 7200:
+                # The authorization is for this zone and the validated profile only.
+                self.guide = None
+                self.armed = True
+                force = True
+            elif (
+                block == "learning"
+                and not self.owned
+                and not force
+                and when.timestamp() - ts <= 30
+                and not self.validation.excited
+            ):
+                async with self.control_lock:
+                    target = (
+                        learning.trial(self.guide, self.progress, obs, pol, slots, ts)
+                        if self.guide
+                        else None
+                    )
+                    if target is not None and not any(
+                        z is not self and z.guide and z.owned for z in self.master.zones
+                    ):
+                        await self.apply(ts, obs, pol, dict(target=target, phase="Learning"))
+                        if self.guide and self.owned:
+                            self.guide.update(
+                                last=ts, attempts=self.guide["attempts"] + 1, up=target > pol.base
+                            )
+                            if self.climate.attributes.get("temperature") == target:
+                                obs = replace(obs, target=target)
+            if self.guide and not block:
+                block = "finishing guided learning"
         if self.resuming and self.master.enabled:
             if block:
                 block = "waiting to resume · " + block
@@ -673,6 +825,26 @@ class Zone(DataUpdateCoordinator):
             "air_error": v.air_mae,
             "persistence": v.persistence,
             "validation_count": v.count,
+            "learning_quarters": self.progress.get("quarters", 0),
+            "learning_changes": self.progress.get("changes", 0),
+            "learning_windows": self.progress.get("windows", 0),
+            "learning_observations": self.progress.get("observations", 0),
+            "learning_eta": self.progress.get("earliest")
+            if not v.ready or cfg.get("air") and not v.room_ready
+            else None,
+            "learning": dict(
+                self.progress,
+                relay_windows=self.evidence.get("windows", 0),
+                relay_valid=bool(self.evidence.get("gain")),
+                excited=v.excited,
+                probe_valid=v.ready,
+                air_valid=v.room_ready if cfg.get("air") else None,
+                air_checks=v.air_count,
+                air_reference=v.air_persistence,
+                next_fit=self.last_train
+                + (learning.RETRY if not v.ready or cfg.get("air") and not v.room_ready else 21600),
+                eligible=learning.eligible(cfg, self.mode, pol),
+            ),
             "weather_duty": bool(model and model.duty and len(model.duty) == 5),
             "model_samples": self.model.count if self.model else 0,
             "energy_source": self.model.source if self.model else "unavailable",
@@ -827,9 +999,13 @@ class Zone(DataUpdateCoordinator):
     async def apply(self, ts, obs, pol, data):
         """Final check after computing in executor, including concurrent manual edits."""
         cl = self.climate
+
+        def authorized():
+            return self.guide is not None if data.get("phase") == "Learning" else self.armed
+
         if (
             not self.master.enabled
-            or not self.armed
+            or not authorized()
             or self.mode not in ACTIVE
             or not self.cfg["allow_control"]
             or not cl
@@ -870,7 +1046,7 @@ class Zone(DataUpdateCoordinator):
         await self.work(self.db.save, "owned", pending)
         if (
             not self.master.enabled
-            or not self.armed
+            or not authorized()
             or self.climate is None
             or self.climate.state != "heat"
             or self.climate.attributes.get("temperature") != obs.target

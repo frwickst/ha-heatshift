@@ -38,6 +38,7 @@ class Journal:
             db.executescript("""
               CREATE TABLE IF NOT EXISTS samples(ts INTEGER PRIMARY KEY,probe REAL,target REAL,
                 outside REAL,air REAL,demand REAL,watts REAL,price REAL,home INTEGER,load REAL,sun REAL);
+              CREATE TABLE IF NOT EXISTS training_import(ts INTEGER PRIMARY KEY, detail TEXT);
               CREATE TABLE IF NOT EXISTS relay_blocks(ts INTEGER PRIMARY KEY,detail TEXT);
               CREATE TABLE IF NOT EXISTS relay_matches(ts INTEGER PRIMARY KEY,source TEXT,watts REAL);
               CREATE TABLE IF NOT EXISTS comparisons(ts INTEGER PRIMARY KEY,detail TEXT);
@@ -56,6 +57,8 @@ class Journal:
                 return {k: v for k, v in data.items() if k not in ("fee", "rated_w")}
 
             if old and identity(previous) != identity(sources):
+                # This cache is reconstructed only from the current Recorder entities.
+                db.execute("DELETE FROM training_import")
                 # Keep the older observations for export, exclude from new fits.
                 db.execute(
                     "INSERT OR REPLACE INTO record SELECT 'since',coalesce(max(ts),0) FROM samples"
@@ -119,6 +122,30 @@ class Journal:
                     "SELECT ts FROM paused WHERE ts BETWEEN ? AND ?", (now - days * 86400, now)
                 )
             }
+
+    def training_history(self, now, cutoff, points=()):
+        """Isolate rebuilt training data from original samples and accounting."""
+        with self.connect() as db:
+            row = db.execute("SELECT value FROM record WHERE name='since'").fetchone()
+            if not row or int(row[0]) != cutoff:
+                return []
+            start = now - 30 * 86400
+            db.execute("DELETE FROM training_import WHERE ts<?", (start,))
+            db.executemany(
+                "INSERT OR IGNORE INTO training_import VALUES (?,?)",
+                [
+                    (s.ts, json.dumps(astuple(s), allow_nan=False))
+                    for s in points
+                    if start <= s.ts <= cutoff and s.air is not None
+                ],
+            )
+            return [
+                Sample(*json.loads(d))
+                for (d,) in db.execute(
+                    "SELECT detail FROM training_import WHERE ts BETWEEN ? AND ? ORDER BY ts",
+                    (start, cutoff),
+                )
+            ]
 
     def samples(self, now, days=30):
         with self.connect() as db:

@@ -77,6 +77,11 @@ def detail(z):
         mode=z.mode,
         armed=z.armed,
         resuming=z.resuming,
+        guided=dict(
+            attempts=z.guide["attempts"], until=z.guide.get("last", 0) + 3600 if z.owned else None
+        )
+        if z.guide
+        else None,
         current=number(z.climate.attributes.get("current_temperature"), -5, 60)
         if z.climate
         else None,
@@ -283,8 +288,30 @@ async def set_defaults(hass, connection, msg):
     connection.send_result(msg["id"], True)
 
 
+@ws.websocket_command(
+    {"type": DOMAIN + "/guided_learning", vol.Required("zone"): str, vol.Required("enabled"): bool}
+)
+@ws.require_admin
+@ws.async_response
+async def guided_learning(hass, connection, msg):
+    zone = next((x for x in zones(hass) if x.entry.entry_id == msg["zone"]), None)
+    try:
+        if not zone:
+            raise ValueError("Zone unavailable.")
+        if msg["enabled"]:
+            await zone.enroll()
+        elif zone.guide:
+            await zone.change(arm=False)
+        else:
+            raise ValueError("Guided learning has already ended. Refresh the zone.")
+    except ValueError as exc:
+        connection.send_error(msg["id"], "invalid_settings", str(exc))
+        return
+    connection.send_result(msg["id"], True)
+
+
 async def setup_panel(hass):
-    for handler in (overview, tune, set_master, set_source, set_defaults):
+    for handler in (overview, tune, set_master, set_source, set_defaults, guided_learning):
         ws.async_register_command(hass, handler)
     await panel_custom.async_register_panel(
         hass,
@@ -292,6 +319,6 @@ async def setup_panel(hass):
         "heatshift-panel",
         sidebar_title="HeatShift",
         sidebar_icon="mdi:heating-coil",
-        module_url="/heatshift-assets/heating-panel.js?v=1.14.0",
+        module_url="/heatshift-assets/heating-panel.js?v=1.15.0",
         require_admin=True,
     )

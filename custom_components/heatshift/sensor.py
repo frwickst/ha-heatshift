@@ -113,6 +113,11 @@ METRICS = {
     "air_error": ("Room prediction error", "°C"),
     "persistence": ("Unchanged temperature error", "°C"),
     "validation_count": ("Validation windows", None),
+    "learning_observations": ("Learning readings", None),
+    "learning_quarters": ("Usable learning intervals", None),
+    "learning_changes": ("Learning target changes", None),
+    "learning_windows": ("Available validation windows", None),
+    "learning_eta": ("Earliest validation", None),
     "model_samples": ("Training intervals", None),
     "energy_source": ("Demand model", None),
     "horizon": ("Price intervals", None),
@@ -158,19 +163,24 @@ class Reading(ZoneEntity, SensorEntity):
     def __init__(self, zone, key, name, unit):
         super().__init__(zone, key, name)
         self._attr_native_unit_of_measurement = unit
-        if key in ("pause_start", "resume_at"):
+        if key in ("pause_start", "resume_at", "learning_eta"):
             self._attr_device_class = "timestamp"
         if unit and not key.endswith("_today") and key not in RELAY:
             self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_icon = "mdi:chart-line" if unit else "mdi:home-thermometer-outline"
-        if key in RELAY or key in (
-            "error",
-            "air_error",
-            "persistence",
-            "validation_count",
-            "model_samples",
-            "energy_source",
-            "horizon",
+        if (
+            key.startswith("learning_")
+            or key in RELAY
+            or key
+            in (
+                "error",
+                "air_error",
+                "persistence",
+                "validation_count",
+                "model_samples",
+                "energy_source",
+                "horizon",
+            )
         ):
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
 
@@ -189,7 +199,7 @@ class Reading(ZoneEntity, SensorEntity):
             "coverage_today",
         ):
             value = self.coordinator.observer.readings().get(self.key, value)
-        if value is not None and self.key in ("pause_start", "resume_at"):
+        if value is not None and self.key in ("pause_start", "resume_at", "learning_eta"):
             from datetime import UTC, datetime
 
             return datetime.fromtimestamp(value, UTC)

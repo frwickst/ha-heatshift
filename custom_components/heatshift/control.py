@@ -69,6 +69,7 @@ class ControlState:
         self.loaded = False
         self.enabled = False
         self.zones = {}
+        self.guides = {}
 
     async def legacy(self):
         hass = self.hass
@@ -102,6 +103,7 @@ class ControlState:
             if saved is not None:
                 self.enabled = saved.get("enabled") is True
                 self.zones = dict(saved.get("zones", {})) if self.enabled else {}
+                self.guides = dict(saved.get("guides", {})) if self.enabled else {}
             else:
                 try:
                     self.enabled, self.zones = await self.legacy()
@@ -114,19 +116,28 @@ class ControlState:
             self.loaded = True
 
     async def write(self):
-        await self.store.async_save({"enabled": self.enabled, "zones": dict(self.zones)})
+        await self.store.async_save(
+            {"enabled": self.enabled, "zones": dict(self.zones), "guides": dict(self.guides)}
+        )
 
     async def set_master(self, value):
         async with self.lock:
             self.enabled = value
             self.zones.clear()
+            self.guides.clear()
             await self.write()
             self.loaded = True
 
-    async def select(self, uid, thermostat=None):
+    async def select(self, uid, thermostat=None, guide=None):
         async with self.lock:
-            if not self.enabled or self.zones.get(uid) == thermostat:
+            if not self.enabled or (
+                self.zones.get(uid) == thermostat and self.guides.get(uid) == guide
+            ):
                 return
+            if thermostat and guide:
+                self.guides[uid] = dict(guide)
+            else:
+                self.guides.pop(uid, None)
             if thermostat:
                 self.zones[uid] = thermostat
             else:
@@ -137,5 +148,6 @@ class ControlState:
         async with self.lock:
             self.enabled = False
             self.zones.clear()
+            self.guides.clear()
             await self.store.async_remove()
             self.loaded = True
