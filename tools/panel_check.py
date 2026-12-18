@@ -28,7 +28,12 @@ def run(folder):
         prices=price_days(quotes, now, tz),
         electricity=dict(watts=1300, **load_profile(values, now, tz, quotes)),
     )
+    for i, bar in enumerate(fixture["electricity"]["hours"]):
+        bar["prediction_source"] = "reconstructed" if i < 2 else "saved"
     for z in fixture["zones"]:
+        z["room_sensor"] = "sensor.room"
+        z["data"].update(power_method="Relay estimate", air=21.4)
+        z["settings"].update(air_low=19, air_high=24)
         z["settings"] = {**PREFERENCES, **z["settings"]}
         z["external"] = dict(
             external_heat="climate.sauna",
@@ -99,7 +104,7 @@ def run(folder):
             if(msg.type==="heatshift/master"){window.gate=msg.enabled;return msg.enabled}
             if(msg.type==="heatshift/defaults"){r.defaults=msg.settings;return true}
             let selected=msg.zone||r.selected
-            if(msg.settings){window.tuned=msg.external;r.zones.find(z=>z.id===selected).settings=msg.settings;return true}
+            if(msg.settings){window.airMode=msg.air_on_change;window.tuned=msg.external;r.zones.find(z=>z.id===selected).settings=msg.settings;return true}
             return {...r,enabled:!!window.gate,selected,history:r.histories[selected][msg.days]}
           }}
         }""",
@@ -215,7 +220,13 @@ def run(folder):
                 page.screenshot(path=folder / f"settings-{width}.png")
             page.locator("[data-action=back]").click()
             assert page.locator(".power").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+            assert page.locator(".hour .mark").count() > 2
+            assert page.locator(".hour .mark.reconstructed").count() == 2
+            page.locator(".hour").nth(2).focus()
+            assert "kWh vs estimate" in page.locator(".inspect").first.inner_text()
+            assert page.locator(".explain").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
             if width in (1440, 390):
+                page.locator(".explain").screenshot(path=folder / f"cards-{width}.png")
                 page.locator(".power").screenshot(path=folder / f"home-{width}.png")
             page.locator('[data-action="past"]').click()
             for days in [7, 30, 1]:
@@ -285,9 +296,11 @@ def run(folder):
                 page.locator(f"input[name={key}]").fill(value)
             assert page.locator("dialog").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
             page.locator("#pauses summary").click()
+            page.locator("#air-on-change").check()
             page.locator("input[name=spread]").fill("4")
             page.locator("dialog .primary").click()
             page.locator("#notice").get_by_text("Settings saved", exact=False).wait_for()
+            assert page.evaluate("window.airMode") is True
             assert page.evaluate("window.tuned.external_threshold") == 36
             assert page.evaluate("window.tuned.external_drying") == is_floor
             if width < 950:

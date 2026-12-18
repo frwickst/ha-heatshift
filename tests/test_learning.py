@@ -90,7 +90,7 @@ async def tick(z, t):
         await z.tick(datetime.fromtimestamp(t + 12, timezone.utc))
 
 
-@pytest.mark.parametrize("end", ["timer", "cancel", "override", "air", "disabled"])
+@pytest.mark.parametrize("end", ["timer", "cancel", "override", "air", "disabled", "weather"])
 async def test_trial_recovery(end):
     async with lab() as hass:
         writes = fake_device(hass)
@@ -116,7 +116,14 @@ async def test_trial_recovery(end):
             await tick(z, t + 600)
         if end == "disabled":
             await z.master.set_enabled(False)
-        if end != "timer":
+        if end == "weather":
+            hass.states.async_set("sensor.outside", "unavailable")
+            await tick(z, t + 600)
+            assert z.resuming and not z.owned and z.guide
+            sensors(hass, t)
+            await tick(z, t + 900)
+            assert not z.resuming and z.guide and z.guide["attempts"] == 1
+        if end not in ("timer", "weather"):
             assert not z.requested and not z.master.saved.guides
         if end == "override":
             assert len(writes) == 1 and z.climate.attributes["temperature"] == 22.5

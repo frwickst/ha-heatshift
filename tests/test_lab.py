@@ -499,3 +499,27 @@ async def test_reject_duplicate_and_handle_missing_telemetry():
         assert entry.runtime_data.data["status"] == "check room sensor"
         assert not writes
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_weather_recovery_respects_manual_target():
+    async with lab() as hass:
+        now = int(dt_util.utcnow().timestamp()) // 900 * 900
+        sensors(hass, now, prices=[8] * 48)
+        entry = await configure(hass)
+        zone = entry.runtime_data
+        writes = fake_device(hass)
+        await zone.work(zone.db.append, synthetic(now), now)
+        await zone.change(mode="away", retrain=True, arm=True)
+        for override in (False, True):
+            assert zone.armed and writes[-1][1] == 22.5
+            hass.states.async_set("sensor.outside", "unavailable")
+            await zone.tick()
+            assert zone.resuming and not zone.armed and writes[-1][1] == 23.5
+            await zone.tick()
+            sensors(hass, now, prices=[8] * 48)
+            if override:
+                cl = hass.states.get("climate.lab_0")
+                hass.states.async_set(cl.entity_id, "heat", {**cl.attributes, "temperature": 24.0})
+            await zone.retry_start(dt_util.utcnow())
+        assert not zone.requested and zone.notice == "manual override"
+        assert writes[-1][1] == 23.5

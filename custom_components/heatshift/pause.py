@@ -64,7 +64,7 @@ class Pause:
         sample, reason = read(
             states,
             ts,
-            {**cfg, "stale_hours": min(cfg["stale_hours"], 1.0)},
+            {**cfg, "air_on_change": None, "stale_hours": min(cfg["stale_hours"], 1.0)},
             quotes.get(ts // 900 * 900),
             paused=bool(self.record),
         )

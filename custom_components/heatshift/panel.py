@@ -89,6 +89,7 @@ def detail(z):
         external=external.settings(z.cfg),
         thermostat=z.cfg["thermostat"],
         room_sensor=z.cfg.get("air"),
+        air_on_change=bool(z.cfg.get("air") and z.cfg["air"] == z.cfg.get("air_on_change")),
         settings={k: z.cfg[k] for k in EDIT if k in z.cfg},
         data={**z.data, **z.observer.readings()},
         relay=z.observer.live(),
@@ -166,6 +167,8 @@ async def overview(hass, connection, msg):
         vol.Required("original"): dict,
         vol.Optional("external"): dict,
         vol.Optional("previous_external"): dict,
+        vol.Optional("air_on_change"): bool,
+        vol.Optional("room_sensor"): str,
         vol.Optional("savings"): bool,
         vol.Optional("original_mode"): str,
     }
@@ -226,6 +229,13 @@ async def tune(hass, connection, msg):
             cfg.update(source)
         shared = house(hass)
         local = shared.local({**settings(z.entry), **values, **source})
+        if "air_on_change" in msg:
+            if not cfg.get("air") or msg.get("room_sensor") != cfg["air"]:
+                return fail("Room sensor changed. Refresh and try again.")
+            binding = cfg["air"] if msg["air_on_change"] else None
+            if binding != cfg.get("air_on_change"):
+                local["air_on_change"] = cfg["air_on_change"] = binding
+                z.air_history = z.last_train = z.response_key = None
         local["overrides"] = [k for k in PREFERENCES if cfg[k] != shared.defaults[k]]
         hass.config_entries.async_update_entry(z.entry, options=local)
         z.cfg = cfg
@@ -319,6 +329,6 @@ async def setup_panel(hass):
         "heatshift-panel",
         sidebar_title="HeatShift",
         sidebar_icon="mdi:heating-coil",
-        module_url="/heatshift-assets/heating-panel.js?v=1.15.0",
+        module_url="/heatshift-assets/heating-panel.js?v=1.16.0",
         require_admin=True,
     )

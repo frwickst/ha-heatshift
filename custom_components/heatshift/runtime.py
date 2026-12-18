@@ -117,6 +117,7 @@ class Zone(DataUpdateCoordinator):
         self.owned = None
         self.forecast = {}
         self.last_weather = None
+        self.air_history = None
         self.last_train = None
         self.guide = None
         self.evidence = {}
@@ -519,6 +520,27 @@ class Zone(DataUpdateCoordinator):
             finally:
                 await self.save_selection()
 
+    async def recover_air_history(self, now):
+        """Recover report-on-change gaps for fitting only, never for billing."""
+        cfg = self.cfg
+        if not (
+            cfg.get("air")
+            and cfg.get("air_on_change") == cfg["air"]
+            and cfg["bootstrap"]
+            and "recorder" in self.hass.config.components
+        ):
+            return []
+        from homeassistant.components.recorder import get_instance
+
+        inputs = {k: v for k, v in cfg.items() if k not in ("price", "load")}
+        try:
+            return await get_instance(self.hass).async_add_executor_job(
+                backfill, self.hass, inputs, now
+            )
+        except Exception:
+            _LOGGER.warning("Unable to recover room history", exc_info=True)
+            return []
+
     async def can_resume(self, when):
         """Wait for actual device states. Never adopt a changed target as a baseline."""
 
@@ -598,6 +620,19 @@ class Zone(DataUpdateCoordinator):
         sun = next((v[1] for stamp, v in self.forecast.items() if stamp <= ts < stamp + 3600), 0.0)
         obs, reason = read(source, ts, cfg, quotes.get(start), sun)
         if obs is None:
+            if (
+                reason == "outdoor temperature unavailable"
+                and self.requested
+                and not self.resuming
+                and self.expected is not None
+                and abs(float(source[cfg["thermostat"]].attributes["temperature"]) - self.expected)
+                <= 0.05
+            ):
+                # Restore the baseline during a weather outage. Resume only through
+                # the startup checks, including a fresh manual-override check.
+                self.armed = False
+                self.resuming = True
+                await self.release()
             if self.resuming:
                 self.async_set_updated_data({"status": "waiting to resume · " + reason})
                 return
@@ -628,15 +663,26 @@ class Zone(DataUpdateCoordinator):
         await self.external.refresh(self.hass, ts, train, cfg["bootstrap"])
         if train or waiting:
             paused = await self.work(self.db.pause_times, ts)
+            if self.air_history is None:
+                self.air_history = await self.recover_air_history(ts)
+            combined = self.archive + rowset
+            recovered = set()
+            if self.air_history:
+                samples = {x.ts: x for x in self.air_history}
+                recovered = samples.keys() - {x.ts for x in combined}
+                samples.update((x.ts, x) for x in combined)
+                combined = [samples[k] for k in sorted(samples)]
             training = [
                 x
-                for x in self.archive + rowset
+                for x in combined
                 if ts - 30 * 86400 <= x.ts <= ts
                 and x.ts not in paused
                 and self.external.allowed(x.ts)
             ]
             self.progress = await self.work(learning.coverage, training, ts, bool(cfg.get("air")))
-            self.progress["recovered"] = sum(x.ts <= self.cutoff for x in training)
+            self.progress["recovered"] = sum(
+                x.ts <= self.cutoff or x.ts in recovered for x in training
+            )
         if train:
             self.model, self.validation, self.evidence = await self.work(
                 learning.train,

@@ -17,8 +17,13 @@ async def async_setup(hass, config):
     await hass.http.async_register_static_paths(
         [StaticPathConfig("/heatshift-assets", str(Path(__file__).parent / "static"), False)]
     )
+    from .dashboard import capture_predictions
     from .panel import setup_panel
 
+    async def capture(when):
+        await capture_predictions(hass, house(hass), master(hass), when)
+
+    async_track_utc_time_change(hass, capture, minute=55, second=30)
     await setup_panel(hass)
     return True
 
@@ -56,3 +61,6 @@ async def async_remove_entry(hass, entry):
         async with shared.lock:
             await shared.store.async_remove()
             shared.values = None
+        async with shared.prediction_lock:
+            await shared.prediction_store.async_remove()
+            shared.predictions = None

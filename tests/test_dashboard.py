@@ -155,3 +155,145 @@ def test_forecast_stops_at_first_price_gap_or_48_hours():
     assert len(make_slots(0, quotes, 5, TZ)) == 121
     del quotes[121 * 900]
     assert len(make_slots(0, quotes, 5, TZ)) == 121
+
+
+async def test_predictions_freeze_at_start_across_reload_and_fall_back():
+    from custom_components.heatshift.dashboard import attach_predictions
+
+    async with lab() as hass:
+        now = int(datetime(2026, 10, 25, 2, 55, tzinfo=TZ).timestamp())
+        start, end, _ = boundaries(now, TZ)
+        values = {t: 1000 for t in range(start - 7 * 86400, now, 300)}
+        before = load_profile(values, now, TZ)
+        shared = house(hass)
+        await attach_predictions(shared, "sensor.main", before, now, TZ, True)
+        assert before["hours"][0]["prediction_source"] == "reconstructed"
+        # Separate estimates for the two local 03:00 hours. A late correction
+        # to history must never replace a prediction after the hour started.
+        now += 600
+        values = {t: 2000 for t in range(start - 7 * 86400, now, 300)}
+        updated = load_profile(values, now, TZ)
+        await attach_predictions(shared, "sensor.main", updated, now, TZ, True)
+        assert updated["hours"][3]["prediction"] == 1
+        assert updated["hours"][3]["recorded_minutes"] == 5
+        now = end - 300
+        values = {t: 3000 for t in range(start - 7 * 86400, now, 300)}
+        after = load_profile(values, now, TZ)
+        total = after["projected"]
+        await attach_predictions(House(hass), "sensor.main", after, now, TZ, False)
+        assert [x["prediction"] for x in after["hours"][3:5]] == [1, 2]
+        assert after["hours"][3]["prediction_source"] == "saved"
+        assert after["hours"][3]["actual"] == 3
+        assert after["hours"][3]["forecast"] == 0
+        assert after["projected"] == total
+        other = load_profile(values, now, TZ)
+        await attach_predictions(shared, "sensor.other", other, now, TZ, False)
+        assert other["hours"][3]["prediction_source"] == "reconstructed"
+        assert other["hours"][3]["prediction"] == 3
+
+
+async def test_change_only_sensor_tuning_and_availability():
+    async with lab() as hass:
+        now = int(dt_util.utcnow().timestamp()) // 300 * 300
+        sensors(hass, now // 900 * 900, prices=[8] * 48)
+        entry = await configure(hass, air=True)
+        z = entry.runtime_data
+        info = (await call(hass, overview, days=1))["zones"][0]
+        msg = dict(
+            zone=info["id"],
+            settings=info["settings"],
+            original=info["settings"],
+            air_on_change=True,
+        )
+        assert "error" in await call(hass, tune, **msg, room_sensor="sensor.other")
+        entity = info["room_sensor"]
+        unit = {"unit_of_measurement": "°C"}
+        hass.states.async_set(entity, "22.2", unit, timestamp=float(now - 6 * 3600))
+        await z.tick(force=True)
+        assert z.data["status"] == "check room sensor"
+        assert await call(hass, tune, **msg, room_sensor=entity) is True
+        assert z.data["air"] == 22.2
+        assert entry.options["air_on_change"] == entity
+        assert z.pause.observation(now)[0] is None
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        z = entry.runtime_data
+        assert z.data["air"] == 22.2
+        assert (await call(hass, overview, days=1))["zones"][0]["air_on_change"]
+        msg["air_on_change"] = False
+        assert await call(hass, tune, **msg, room_sensor=entity) is True
+        assert z.data["status"] == "check room sensor"
+        msg["air_on_change"] = True
+        assert await call(hass, tune, **msg, room_sensor=entity) is True
+        for state, attrs in [
+            ("unavailable", unit),
+            ("unknown", unit),
+            ("22", dict(unit, restored=True)),
+            ("88", unit),
+            ("22", {"unit_of_measurement": "°F"}),
+        ]:
+            hass.states.async_set(entity, state, attrs)
+            await z.tick(force=True)
+            assert z.data["status"] == "check room sensor"
+
+
+async def test_hourly_capture_without_open_panel():
+    from custom_components.heatshift.dashboard import capture_predictions
+
+    async with lab(recorder=True) as hass:
+        when = dt_util.utcnow()
+        now = int(when.timestamp()) // 900 * 900
+        sensors(hass, now)
+        hass.states.async_set("sensor.house_meter_active_power", 1400, {"unit_of_measurement": "W"})
+        entry = await configure(hass)
+        shared = house(hass)
+        gate = master(hass)
+        zone = entry.runtime_data
+        start, end, stop = boundaries(now, zone.tz)
+        values = {t: 1000 for t in range(start - 7 * 86400, start, 300)}
+        with patch("custom_components.heatshift.dashboard.power_means", return_value=values):
+            await capture_predictions(hass, shared, gate, when)
+        saved = await shared.prediction_store.async_load()
+        assert next(iter(saved.values()))[str(end)] == 1
+        await gate.set_enabled(False)
+        with patch("custom_components.heatshift.dashboard.snapshot") as snapshot:
+            await capture_predictions(hass, shared, gate, when)
+            snapshot.assert_not_called()
+
+
+async def test_change_only_backfill_never_crosses_unavailable():
+    from custom_components.heatshift.inputs import backfill
+
+    async with lab() as hass:
+        now = int(dt_util.utcnow().timestamp()) // 900 * 900
+        sensors(hass, now)
+
+        def record(entity, value, attrs, at):
+            from homeassistant.core import State
+
+            ts = datetime.fromtimestamp(at, TZ)
+            return State(entity, value, attrs, last_updated=ts, last_reported=ts)
+
+        unit = {"unit_of_measurement": "°C"}
+        history = {
+            "sensor.room_0": [
+                record("sensor.room_0", "22.2", unit, now - 21600),
+                record("sensor.room_0", "unavailable", unit, now - 900),
+                record("sensor.room_0", "22.3", unit, now - 300),
+            ],
+            "sensor.outside": [record("sensor.outside", "1", unit, now - 1800)],
+            "climate.lab_0": [
+                record(
+                    "climate.lab_0",
+                    "heat",
+                    dict(hass.states.get("climate.lab_0").attributes),
+                    now - 1800,
+                )
+            ],
+        }
+        cfg = dict(thermostat="climate.lab_0", outside="sensor.outside", air="sensor.room_0")
+        with patch(
+            "homeassistant.components.recorder.history.get_significant_states", return_value=history
+        ):
+            assert [x.air for x in backfill(hass, cfg, now)] == [22.3]
+            rows = backfill(hass, dict(cfg, air_on_change=cfg["air"]), now)
+            assert [x.air for x in rows] == [22.2] * 3 + [22.3]

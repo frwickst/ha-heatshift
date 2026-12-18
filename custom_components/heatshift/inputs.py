@@ -51,6 +51,15 @@ def read(states, ts, config, price=None, sun=0.0, check_age=True, paused=False):
         st = states.get(config.get(key))
         if st is None or st.state in ("unavailable", "unknown"):
             return None
+        if key == "air" and st.attributes.get("restored"):
+            return None
+        if (
+            key == "air"
+            and config.get("air")
+            and config["air"] == config.get("air_on_change")
+            and not paused
+        ):
+            return st
         if check_age and key not in ("home",):
             stamp = getattr(st, "last_reported", None) or st.last_updated
             if ts - stamp.timestamp() > config.get("stale_hours", 3) * 3600:
@@ -69,11 +78,13 @@ def read(states, ts, config, price=None, sun=0.0, check_age=True, paused=False):
     if outdoor and getattr(outdoor, "domain", None) == "weather":
         if outdoor.attributes.get("temperature_unit") in ("°C", "C"):
             outside = number(outdoor.attributes.get("temperature"), -70, 75)
-    if None in (target, probe, outside):
+    if None in (target, probe):
         return None, "missing temperature"
     air = temperature(source("air"))
     if config.get("air") and (air is None or not 0 <= air <= 45):
         return None, "check room sensor"
+    if outside is None or outdoor.attributes.get("restored"):
+        return None, "outdoor temperature unavailable"
     demand = source("demand")
     pct = (
         number(demand.state, 0, 100)

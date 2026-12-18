@@ -172,6 +172,8 @@ class Wizard:
             **self.energy,
             **preferences,
         }
+        if config.get("air") and config["air"] == self.original.get("air_on_change"):
+            config["air_on_change"] = config["air"]
         if not preferences and not self.original:
             config.update(self.inherited)
         config["overrides"] = [k for k in PREFERENCES if config[k] != house(self.hass).defaults[k]]

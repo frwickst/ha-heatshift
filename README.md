@@ -18,6 +18,10 @@ A local Home Assistant custom integration for price-aware heating. Each thermost
 
 Turning on the master starts observation. It never arms a thermostat. Each zone still requires an active profile, separate permission and explicit arming. Turning off the master clears all automatic control selections, including zones still waiting to resume. An owned pause or setpoint from earlier operation may still need to be restored, including after a restart. Manual target changes take priority.
 
+### Room thermometers that report only changes
+
+For a thermometer that sends a value only when the temperature changes, disarm its zone and enable **Tune zone → Room thermometer reports only changes**. HeatShift accepts the last valid reading while Home Assistant reports that sensor as available. An unchanged reading alone cannot distinguish a steady room from a silent device, so use this setting only with reliable availability reporting. Changing the room sensor resets this option. Unknown, unavailable, restored and invalid readings still block control. A full heating pause still requires recent feedback. With history import enabled, HeatShift can also recover training intervals from the current sensors without rewriting energy or cost records.
+
 ### Learning progress
 
 Select a learning zone to see five-minute readings, complete quarters, training examples, target changes, two-hour checks and the earliest possible validation time. HeatShift checks hourly while learning and every six hours after validation. The first fit needs 96 usable examples. Validation trains on the first 75% of complete quarters and checks the rest. With 48 overlapping two-hour windows, a continuous series needs at least 221 quarters. Gaps, missing target changes or prediction errors can extend this. The date estimates data availability only.
@@ -30,6 +34,8 @@ With history import enabled, a new installation reads up to ten days of Recorder
 
 HeatShift waits for Home Assistant to start and for live thermostat and sensor readings. It resolves any outstanding setpoint or timed pause before computing a fresh plan from the current prices and limits. It never replays an old plan. A disarmed zone continues observation only. Explicit guided learning selections resume after live sensor and thermostat checks. A previously selected zone with missing inputs shows **waiting to resume** and retries every minute. Turn off its Automatic control switch to cancel. A changed target or HVAC mode takes precedence.
 
+If the outdoor temperature becomes unavailable during control, HeatShift restores any target it owns and waits. When the sensor returns, the same startup checks apply. Turning the zone off or changing the thermostat target cancels recovery.
+
 On the first upgrade from an older version without saved switches, HeatShift checks for a matching zone journal sampled within 30 minutes and its last status in Recorder. Automatic control also requires the recorded switch to be on, the last status to confirm active control, an active profile and permission. If the previous selection cannot be verified, check the panel and enable the desired switches once. Future restarts use HeatShift’s own saved choices.
 
 The guide and optional dashboard card are served locally under `/heatshift-assets/`. For a dry run, keep automatic control off and compare forecasts with actual temperatures before changing an existing schedule.
@@ -37,6 +43,8 @@ The guide and optional dashboard card are served locally under `/heatshift-asset
 ## HeatShift sidebar
 
 **Overview** shows whole-home electricity and the selected heating forecast even with the master off. Recorded energy comes from five-minute mean power in Recorder, counting positive load only. For each hour, the forecast uses the median of the previous seven days’ hourly averages with at least ten readings per hour. This fills gaps and remaining intervals today and estimates tomorrow on the same scale. A full total requires coverage for every interval. Cost uses the selected zone’s variable tariff and appears for a day only when every quarter is priced. The household estimate includes all loads and does not assume that a proposed heating change will actually run.
+
+**Compare hourly use** by selecting a bar. A solid orange line marks the last whole-hour prediction saved before that hour began. HeatShift saves these locally while enabled, even with the panel closed. A dashed line marks a reconstruction from earlier days when no saved prediction exists. The difference is recorded use minus the estimate and appears only after all 60 minutes are measured. Neither marker adds energy to the daily total.
 
 **Thermostat plan** groups changes for the selected zone and shows when a drying interval applies. The Forecast tab plots setpoints and projected temperatures over up to 48 hours of published prices. Shading marks the portion beyond two hours. The last 24 hours of forecast checks compare two-hour predictions with later readings. Energy checks compare the first forecast for each completed quarter with relay runtime times circuit power where all three five-minute blocks were under automatic control. These are estimates. A weather term enters the power model only with at least 192 examples and a reduction of more than 3% in mean absolute error on the final quarter of the training history.
 

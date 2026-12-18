@@ -41,7 +41,16 @@ nav{margin:22px 0 14px;flex-wrap:wrap}
 svg{display:block;width:100%;touch-action:pan-y}svg text{font:12px system-ui;fill:var(--sub)}
 .detail{display:flex;gap:7px 18px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--border);padding-top:13px;font-size:13px}
 .detail span{color:var(--sub)}.detail b{font-weight:500;color:#fff}
-.explain{display:grid;grid-template-columns:1fr 1fr;gap:12px}.explain p{margin-top:6px}
+.explain{margin-top:18px;display:grid;grid-template-columns:1fr 1fr;gap:12px}.explain p{margin-top:6px}
+.explain .box{margin:0;min-width:0}
+.explain .row{gap:6px;flex-wrap:wrap}
+.explain h3{font-size:15px}
+.explain .row b{font-weight:500;font-size:14px}
+.explain .facts{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:6px 12px;margin-top:12px}
+.facts span:nth-child(even){text-align:right}
+.facts small{color:var(--sub)}
+.explain details{margin-top:12px;font-size:13px;color:var(--sub)}
+.explain .lit{color:var(--ink)}
 summary{cursor:pointer;padding:10px 0}
 .choice{display:block;color:#fff;background:#23262b;padding:12px;border-radius:6px;margin:12px 0}
 .choice input{accent-color:var(--ink);width:20px;min-height:20px;margin:0}
@@ -97,6 +106,8 @@ main .box h3,main section{min-width:0;overflow-wrap:anywhere}
 .hourly{display:flex;gap:clamp(1px,.27vw,4px);height:122px;background:linear-gradient(to bottom,var(--border) 1px,transparent 1px,transparent calc(50% - .5px),var(--border) 50%,transparent calc(50% + .5px));border-bottom:1px solid var(--border)}
 .hour{flex:1;display:flex;flex-direction:column-reverse;height:100%;cursor:pointer;position:relative}
 .hour i{display:block;background:var(--mint)}.hour i+i{background:repeating-linear-gradient(130deg,#ff994c 0 3px,#b96635 3px 6px)}
+.hour .mark{position:absolute;left:0;right:0;transform:translateY(50%);border-top:3px solid var(--ink);filter:drop-shadow(0 1px #17191c) drop-shadow(0 -1px #17191c);z-index:1}
+.hour .mark.reconstructed{border:0;height:3px;background:repeating-linear-gradient(90deg,var(--ink) 0 3px,transparent 3px 5px)}
 .day-grid .gap{background:repeating-linear-gradient(130deg,transparent 0 4px,#33363b 4px 6px)}
 .hour.now-hour:after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:3px;background:white}
 .hour:hover,.hour:focus{outline:1px solid white;outline-offset:0}
@@ -349,7 +360,7 @@ class HeatShiftPanel extends HTMLElement{
    const el=this.r.electricity
    if(!el)return ""
    const days=[el,el.tomorrow].filter(Boolean)
-   const top=Math.max(1,...days.flatMap(day=>day.hours.map(h=>h.actual+h.forecast)))
+   const top=Math.max(1,...days.flatMap(day=>day.hours.map(h=>Math.max(h.actual+h.forecast,h.recorded_minutes?(h.prediction??0):0))))
    const scale=Math.ceil(top/2)*2
    const energy=v=>num(v,1," kWh")
    const clock=t=>this.when(t,false)
@@ -359,10 +370,20 @@ class HeatShiftPanel extends HTMLElement{
      const peak=hours.filter(h=>!h.missing).sort((a,b)=>b.actual+b.forecast-a.actual-a.forecast)[0]
      const labels=hours.map(h=>clock(h.at))
      const time=(h,i)=>labels.indexOf(labels[i])===labels.lastIndexOf(labels[i])?labels[i]:new Date(h.at*1000).toLocaleTimeString("en-GB",{timeZone:this.r.timezone,hour:"2-digit",minute:"2-digit",timeZoneName:"shortOffset"})
+     const comparable=h=>h.recorded_minutes>0&&Number.isFinite(h.prediction)
+     const saved=hours.some(h=>comparable(h)&&h.prediction_source==="saved")
+     const rebuilt=hours.some(h=>comparable(h)&&h.prediction_source==="reconstructed")
      const bars=hours.map((h,i)=>{
        const current=h.at<=this.r.now&&this.r.now<h.at+3600
-       const title=[time(h,i),h.recorded_minutes?energy(h.actual)+" recorded":"",h.recorded_minutes+h.missing<60?energy(h.forecast)+" estimated":"",h.missing?h.missing+" min missing":"",h.cost!=null?eur(h.cost):""].filter(Boolean).join(" · ")
-       return `<span class="hour ${h.missing?"gap":""} ${current?"now-hour":""}" tabindex="0" role="img" aria-label="${name} ${title}" title="${title}"><i style="height:${100*h.actual/scale}%"></i><i style="height:${100*h.forecast/scale}%"></i></span>`
+       const overlay=comparable(h),reconstructed=h.prediction_source==="reconstructed"
+       const diff=h.actual-h.prediction
+       const title=[time(h,i),h.recorded_minutes?num(h.actual,2," kWh recorded")+(h.recorded_minutes<60?" ("+h.recorded_minutes+" min)":""):"",
+         overlay?num(h.prediction,2,reconstructed?" kWh reconstructed":" kWh predicted"):"",
+         overlay&&h.recorded_minutes===60?(diff>0?"+":"")+num(diff,2," kWh vs estimate"):"",
+         h.recorded_minutes+h.missing<60?num(h.forecast,2," kWh estimated")+(h.recorded_minutes?" for remainder":""):"",
+         h.missing?h.missing+" min missing":"",h.cost!=null?eur(h.cost):""].filter(Boolean).join(" · ")
+       const mark=overlay?`<b class="mark ${reconstructed?"reconstructed":""}" style="bottom:${100*h.prediction/scale}%"></b>`:""
+       return `<span class="hour ${h.missing?"gap":""} ${current?"now-hour":""}" tabindex="0" role="img" aria-label="${name} ${title}" title="${title}"><i style="height:${100*h.actual/scale}%"></i><i style="height:${100*h.forecast/scale}%"></i>${mark}</span>`
      }).join("")
      const ticks=[6,12,18].map(hr=>`<small style="left:${100*labels.indexOf(String(hr).padStart(2,"0")+":00")/hours.length}%">${String(hr).padStart(2,"0")}:00</small>`).join("")
      return `<section class="home-day" aria-label="${name} electricity">
@@ -373,7 +394,7 @@ class HeatShiftPanel extends HTMLElement{
         <div class="hourly">${bars}</div>
         <div class="load-axis"><small>00:00</small>${ticks}<small>24:00</small></div>
        </div>
-       <div class="row energy-key">${index?"":`<small class="mint">■ Recorded ${energy(day.used)}</small>`}<small class="orange">▧ Estimated ${energy(day.estimated)}</small></div>
+       <div class="row energy-key">${index?"":`<small class="mint">■ Recorded ${energy(day.used)}</small>`}${saved?'<small class="orange">━ Predicted</small>':""}${rebuilt?'<small class="orange">┄ Reconstructed</small>':""}${day.estimated!=null?`<small class="orange">▧ Estimated ${energy(day.estimated)}</small>`:""}</div>
        <p class="inspect" aria-live="polite">${peak&&day.projected!=null?"Peak · "+time(peak,hours.indexOf(peak))+" · "+energy(peak.actual+peak.forecast)+(peak.cost!=null?" · "+eur(peak.cost):""):"Incomplete meter history"}</p>
        ${day.missing_minutes?`<p>${day.missing_minutes} min without enough data for a full estimate.</p>`:""}
      </section>`
@@ -382,6 +403,7 @@ class HeatShiftPanel extends HTMLElement{
      <div class="day-grid">${days.map(dayBlock).join("")}</div>
      <details class="load-help"><summary>How the estimate works</summary>
      <p>Bars show hourly household use in kWh, including heating. Solid bars show meter readings. Stripes estimate future use and gaps from the median for that hour over the previous seven days. The two days use the same scale.</p>
+     <p>Orange lines show the last prediction saved before each hour. Dashed lines reconstruct it from prior days when no prediction was saved. Select a completed hour to see recorded minus predicted use.</p>
      <p>Costs use the selected zone’s 15-minute prices and variable fees. A daily cost appears once every interval has a price. Select a bar for its energy and cost.</p>
      ${el.gap_minutes?`<p>Today’s meter history is missing ${el.gap_minutes} min.</p>`:""}</details></section>`
  }
@@ -536,7 +558,7 @@ class HeatShiftPanel extends HTMLElement{
       external_tail:form.querySelector("#heat-tail").valueAsNumber,
       external_drying:Boolean(form.querySelector("#heat-source").value&&form.querySelector("#heat-drying")?.checked)
     }}:{}
-    await this.h.callWS({type:"heatshift/tune",zone:this.zone.id,...ext,settings:values,original:this.zone.settings,savings:form.querySelector("#savings").checked,original_mode:this.zone.mode})
+    await this.h.callWS({type:"heatshift/tune",zone:this.zone.id,...ext,...(this.zone.room_sensor?{air_on_change:form.querySelector("#air-on-change").checked,room_sensor:this.zone.room_sensor}:{}),settings:values,original:this.zone.settings,savings:form.querySelector("#savings").checked,original_mode:this.zone.mode})
     await this.load(this.zone.id)
     const msg=this.root.querySelector("#notice")
     if(msg)msg.textContent="Zone settings saved."
@@ -547,6 +569,36 @@ class HeatShiftPanel extends HTMLElement{
  }
  when(t,date=true,time=true){
    return new Date(t*1000).toLocaleString("en-GB",{timeZone:this.r.timezone,...(date?{day:"numeric",month:"short"}:{}),...(time?{hour:"2-digit",minute:"2-digit"}:{})})
+ }
+ summaryCards(z,d){
+   const s=z.settings,c=z.cal,r=z.relay||{},today=r.periods?.today
+   const floor=z.kind==="floor"
+   const readings=[[floor?"Floor":"Room",d.probe,s.low,s.high]]
+   if(floor&&z.room_sensor)readings.unshift(["Room",d.air,s.air_low,s.air_high])
+   const outside=readings.find(([,v,lo,hi])=>[v,lo,hi].every(Number.isFinite)&&(v<lo||v>hi))
+   const valid=readings.every(row=>row.slice(1).every(Number.isFinite))
+   const status=outside?outside[0]+(outside[1]<outside[2]?" below range":" above range"):valid?"In range":"Waiting for data"
+   const limit=v=>Number.isFinite(v)?Number(v.toFixed(1)):"—"
+   const relay=this.r.enabled&&r.state&&d.power_method==="Relay estimate"
+   const minutes=today?.runtime
+   const duration=Number.isFinite(minutes)?Math.floor(Math.round(minutes)/60)+" h "+Math.round(minutes)%60+" min":"—"
+   const watts=relay?r.watts:d.heating_w
+   return `<div class="explain">
+     <div class="box"><div class="row"><h3>Comfort</h3><b class="${outside?"orange":valid?"mint":""}">${status}</b></div>
+       <div class="facts">${readings.map(([label,v,lo,hi])=>`<span>${label} <small>${limit(lo)}–${limit(hi)}°C</small></span><span>${num(v,1,"°C")}</span>`).join("")}</div>
+       <details><summary>Learning progress</summary><p>Usual target ${num(s.base,1,"°C")} · 2 h error ${num(d.error,2,"°C")}</p>
+         <p>${d.model_samples??0} intervals · ${d.validation_count??0} validation windows · Baseline error ${num(d.persistence,2,"°C")}</p></details>
+     </div>
+     <div class="box"><div class="row" ${relay&&z.relay_entity?`data-relay="${html(z.relay_entity)}"`:""}><h3>${html(d.power_method||"Heating power")}</h3><small class="${watts>0?"lit":""}">${relay?html(r.state):"Now"}</small><b class="${watts>0?"lit":""}">${num(watts,0," W")}</b></div>
+       <div class="facts">
+         ${relay?`<small>On today</small><span>${duration}</span>`:`<small>Circuit power</small><span>${num(d.circuit_w,0," W")}</span>`}
+         <small>Energy today</small><span>${num(relay?today?.energy:d.energy_today,2," kWh")}</span>
+       </div>
+       ${relay||c||d.power_method==="Uncalibrated"?`<details><summary>How it’s estimated</summary>
+       ${relay?`<p>Tracked on time × ${num(r.rated??d.circuit_w,0," W")} circuit power.</p>`:""}
+       ${c?`<p>${c.hits} of ${c.tested} pulses matched · ${html(c.meter)} · ${c.period} s cycle · ×${num(c.scale,3)} demand.</p>`:""}
+       ${d.power_method==="Uncalibrated"?"<p>Check power inputs under Manage thermostats.</p>":""}</details>`:""}
+     </div></div>`
  }
  relayTable(z){
   const zones=this.r.zones.filter(v=>v.relay?.state)
@@ -600,7 +652,7 @@ class HeatShiftPanel extends HTMLElement{
   header+=`<section class="master"><div><strong>HeatShift · ${on?"On":"Off"}</strong><p>${on?(summary||"Observation only · Automatic control is off"):"Read-only preview · No background learning or thermostat commands."}</p></div><button role="switch" aria-label="Enable HeatShift" aria-checked="${on}" data-action="master"><span></span></button></section>`
   if(!z&&zones.length){this.root.innerHTML=header+`<p>Restart Home Assistant to finish updating HeatShift, then refresh this page.</p></main>`;return}
   if(!z){this.root.innerHTML=header+`<h2>Connect a thermostat</h2><p class="notice">Add a zone to start learning from local history.</p><a href="${add}">Add zone</a></main>`;return}
-  const d=this.r.preview||z.data,s=z.settings,c=z.cal
+  const d=this.r.preview||z.data,s=z.settings
   header+=this.homeElectricity()+this.relayTable(z)
   const reporting=zones.filter(item=>item.data.cost_today!=null)
   const total=reporting.length?reporting.reduce((sum,item)=>sum+item.data.cost_today,0):null
@@ -618,8 +670,6 @@ class HeatShiftPanel extends HTMLElement{
   const span=rows.length?`${this.when(start)} – ${this.when(end)}`:"Waiting for a plan"
   const money=f?`Static ${eur(d.static_cost)}`:num(x.coverage,0,"% priced")
   const minutes=f?d.outside_forecast:x.outside
-  const message=!d.schedule?.length?`Plan pending · ${html(d.status)}. Check the sensor inputs and recent target changes. A forecast needs a validated temperature response and two hours of prices.`:
-   `${html(d.action)} · ${d.phase==="Coast"?"Heating off":num(d.target,1,"°C")} recommended now. ${d.weather?"Hourly weather included.":"Outdoor temperature held constant."}`
   this.root.innerHTML=header+`<div class="shell">
     <aside>${on?group:""}<div class="tag">Zones · ${zones.length}</div>${zones.map(v=>`<button class="zone" aria-pressed="${z.id===v.id}" data-action="id-${html(v.id)}"><div class="row"><span>${html(v.name)}</span><span>${num(v.data.probe??v.current,1,"°")}</span></div><small>${on?eur(v.data.cost_today)+" today · ":""}${v.guided?"Guided learning":v.data.status==="disabled"?"Read only":html(v.data.status)}</small></button>`).join("")}<a href="${add}">＋ Add zone</a></aside>
     <section>
@@ -664,19 +714,14 @@ class HeatShiftPanel extends HTMLElement{
     <p>Expected electricity over the available window · ${num(d.coast_energy,3," kWh")}${d.stored!=null?" · Estimated heat above floor minimum "+num(d.stored,2," kWh"):""}</p>`:""}
     <p>Planning stops at the last supported interval. Pauses require separate permission in Advanced settings and a thermostat that can recover independently if Home Assistant stops.</p></details></div>`:""}
     </div>`:""}
-    <div class="explain"><div class="box"><h3>Comfort</h3><p>${z.kind==="floor"?"Floor":"Room"} ${num(s.low)}–${num(s.high)}°C · Usual ${num(s.base)}°C${s.air_low!=null?`<br>Air ${num(s.air_low)}–${num(s.air_high)}°C`:""}</p><p>${message}</p>
-    <p>2 h prediction error ${num(d.error,2,"°C")}</p>
-    ${on&&(z.guided||d.learning&&(!d.learning.probe_valid||d.learning.air_valid===false)&&["learning","room model uncertain"].includes(d.status))?"":`<details><summary>Learning progress</summary><p>${d.model_samples??0} training intervals · ${d.validation_count??0} validation windows. The probe needs 48 windows and a lower error than holding the last reading (${num(d.persistence,2,"°C")}).</p><p>${d.horizon??rows.length} price intervals available. Recommendations require eight or more.</p></details>`}</div>
-    <div class="box"><h3>${html(d.power_method||"Awaiting data")}${d.circuit_w?` · ${num(d.circuit_w,0," W")}`:""}</h3>
-    ${d.power_method==="Relay estimate"?`<p>Live power uses the relay. The planner still uses its own demand model.</p>`:""}
-    <p>${d.power_method==="Uncalibrated"?"Use Settings → Manage thermostats to check demand and power meters. Observation is required for automatic calibration.":`Costs use available readings and configured fees. ${f?"The comparison uses your normal targets, including setbacks. Savings are simulated.":"Relay history keeps the load used at the time. Demand estimates use the current calibration. Unpriced gaps are excluded."}`}</p>
-    ${c?`<details><summary>${c.hits} of ${c.tested} validation pulses matched</summary><p>${html(c.meter)} · ${c.period} s cycle · ×${num(c.scale,3)} demand. ${c.shifted} matches with demand shifted six hours.</p></details>`:""}
-    </div></div>
+    ${this.summaryCards(z,d)}
     </section></div>
     <dialog aria-label="Tune zone"><form><div class="row"><h3>Tune ${html(z.name)}</h3><button data-action="close" type="button">Close</button></div>
     ${this.r.defaults?`<p>${z.overrides?.length?"Custom settings · "+z.overrides.map(k=>html(k.replaceAll("_"," "))).join(", "):"Using household defaults"}</p><button type="button" data-action="inherit">Use household defaults</button><p>Resets comfort, pauses, fees and timing when saved. Thermostat limits stay unchanged.</p>`:""}
     <label class="choice"><span class="row">Savings profile<input type="checkbox" id="savings" ${z.mode==="savings"?"checked":z.kind==="floor"&&s.air_low==null?"disabled":""}></span></label>
     <p>${z.kind==="floor"&&s.air_low==null?"Savings needs an independent room sensor. Add one under Manage thermostats.":"Savings uses your room limits and calibrated heating power. Turning it off returns to Advisory."}</p>
+    ${z.room_sensor?`<label class="choice"><span class="row">Room thermometer reports only changes<input type="checkbox" id="air-on-change" ${z.air_on_change?"checked":""}></span></label>
+    <p>Keep its last valid reading while Home Assistant reports it available. Full heating pauses still require a recent reading.</p>`:""}
     ${this.heatSettings(z)}
     <details id="bands" ${z.mode==="savings"?"open":""}><summary>Room comfort and savings</summary>
     <p>Room limits · ${z.kind==="floor"&&s.air_low==null?"connect an air sensor":num(s.air_low??s.low)+"–"+num(s.air_high??s.high)+"°C"}. These limits take priority. Review them under Thermostat limits below.</p>

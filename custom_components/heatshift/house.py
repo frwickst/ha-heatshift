@@ -122,6 +122,9 @@ class House:
     def __init__(self, hass):
         self.hass = hass
         self.store = Store(hass, 1, STORAGE)
+        self.prediction_store = Store(hass, 1, f"{DOMAIN}.household_predictions")
+        self.prediction_lock = asyncio.Lock()
+        self.predictions = None
         self.lock = asyncio.Lock()
         self.values = None
         self.defaults = PREFERENCES.copy()

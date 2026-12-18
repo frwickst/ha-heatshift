@@ -59,8 +59,17 @@ def _day(readings, now, tz, prices, typical, start, end):
     known = predicted = missing = 0
     for t in range(start, end, 300):
         if not (t - start) % 3600:
+            typical_w = typical.get(datetime.fromtimestamp(t, tz).hour)
             bars.append(
-                dict(at=t, actual=0.0, forecast=0.0, missing=0, cost=0.0, recorded_minutes=0)
+                dict(
+                    at=t,
+                    actual=0.0,
+                    forecast=0.0,
+                    missing=0,
+                    cost=0.0,
+                    recorded_minutes=0,
+                    prediction=None if typical_w is None else typical_w / 1000,
+                )
             )
         slot = bars[-1]
         if t + 300 <= now and t in readings:
@@ -96,6 +105,49 @@ def _day(readings, now, tz, prices, typical, start, end):
         missing_minutes=missing * 5,
         gap_minutes=max(0, min(now, end) - start) // 300 * 5 - known * 5,
     )
+
+
+async def attach_predictions(shared, load, profile, now, tz, enabled):
+    """Freeze the last prediction made before an hour begins, independently of billing."""
+    if not load:
+        return
+    key = f"{load}|{tz}"
+    async with shared.prediction_lock:
+        if shared.predictions is None:
+            shared.predictions = await shared.prediction_store.async_load() or {}
+        start = profile["hours"][0]["at"]
+        saved = {
+            k: {t: v for t, v in values.items() if int(t) >= start}
+            for k, values in shared.predictions.items()
+        }
+        series = saved.setdefault(key, {})
+        for day in (profile, profile["tomorrow"]):
+            for bar in day["hours"]:
+                at = str(bar["at"])
+                if bar["at"] > now:
+                    if enabled and bar["prediction"] is not None:
+                        series[at] = bar["prediction"]
+                elif at in series:
+                    bar.update(prediction=series[at], prediction_source="saved")
+                elif bar["prediction"] is not None:
+                    bar["prediction_source"] = "reconstructed"
+        saved = {k: v for k, v in saved.items() if v}
+        if enabled and saved != shared.predictions:
+            await shared.prediction_store.async_save(saved)
+            shared.predictions = saved
+
+
+async def capture_predictions(hass, shared, gate, when):
+    """Keep predictions when nobody has the dashboard open."""
+    now = int(when.timestamp()) // 300 * 300
+    for load, tz in {
+        (z.cfg["load"], z.tz) for z in gate.zones if z.cfg.get("load") and not z.closed
+    }:
+        if not gate.enabled:
+            return
+        readings = await snapshot(hass, shared, "load", (load, now), power_means, load, now, tz)
+        if readings and gate.enabled and gate.zones:
+            await attach_predictions(shared, load, load_profile(readings, now, tz), now, tz, True)
 
 
 def power_means(hass, entity, now, zone):
@@ -226,6 +278,7 @@ async def dashboard(hass, shared, z, now, days, enabled):
         prices=price_days(quotes, now, z.tz),
         electricity=dict(watts=power(get("load")), **load_profile(means or {}, now, z.tz, quotes)),
     )
+    await attach_predictions(shared, load, result["electricity"], now, z.tz, enabled)
     rows = await z.work(z.db.samples, now, days if enabled else max(10, days))
     if not enabled or len(rows) < min(10, days) * 288:
         # Keep high-frequency house/circuit meters and large price attributes out
