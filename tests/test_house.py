@@ -98,3 +98,33 @@ async def test_change_during_observation_preserves_gate_and_rejects_control():
         await shared.change("price", None, "sensor.prices")
         assert master(hass).enabled and not entry.runtime_data.armed
         assert "electricity price" in entry.runtime_data.data["status"]
+
+
+async def test_appliance_bindings_are_admin_only_persistent_and_non_actuating():
+    from custom_components.heatshift.panel import set_appliances
+
+    from .test_money import call
+
+    async with lab() as hass:
+        now = int(dt_util.utcnow().timestamp()) // 900 * 900
+        writes = fake_device(hass)
+        sensors(hass, now)
+        await configure(hass, control=False, master_on=False)
+        hass.states.async_set("sensor.charger", 0, {"unit_of_measurement": "kW"})
+        hass.states.async_set("sensor.departure", "unavailable", {"device_class": "timestamp"})
+        items = [dict(meter="sensor.charger", start="sensor.departure", watts=8000, minutes=50)]
+        from homeassistant.exceptions import Unauthorized
+
+        with pytest.raises(Unauthorized):
+            await call(hass, set_appliances, admin=False, previous=[], items=items)
+        assert "error" in await call(hass, set_appliances, previous=[], items=items * 2)
+        assert await call(hass, set_appliances, previous=[], items=items) is True
+        assert "error" in await call(hass, set_appliances, previous=[], items=[])
+        shared = house(hass)
+        with pytest.raises(ValueError):
+            await shared.change("load", "sensor.charger", None)
+        await shared.set_defaults({**shared.defaults, "ideal": 21.5}, shared.defaults)
+        new = House(hass)
+        await new.load()
+        assert new.appliances == items and not writes
+        assert await call(hass, set_appliances, previous=items, items=[]) is True

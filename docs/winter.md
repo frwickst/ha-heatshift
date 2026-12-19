@@ -105,3 +105,29 @@ All differences use the 4 + 4 bill as reference. Positive numbers mean a lower b
 | `unmatched_eur` | Remaining difference on days or circuits with no reference energy |
 
 For equal consumption over the period the volume term is zero. A plan can shift purchases to cheaper hours and still pay more overall. Read the bill alongside minimum, average and high room temperatures and the energy left in the floor. None of the four terms establishes a causal effect or measured household savings.
+
+## Recovery comparison
+
+Run the observation planner with the same cached data and trace directory as the original replay.
+
+```sh
+python -m tools.recovery_replay TRACES settings.json output.csv WINTER_A WINTER_B
+```
+
+The settings file is a local JSON array in trace order. A zone can look like this.
+
+```json
+[
+  {
+    "kind": "floor", "watts": 900, "low": 22, "base": 23, "high": 24.5,
+    "air": 21, "air_low": 19, "air_high": 24, "scenario_air": true,
+    "fee": 0, "mild_eur": 0.10
+  }
+]
+```
+
+Add the ten fitted duty coefficients as `coeff` and the held-out absolute quarter error in kWh as `mae` to exercise the runtime model. An explicit null coefficient list forces abstention. Omitting the key uses the older fitted effort curve for sensitivity testing. Set `scenario_air` for a synthetic air response when the historical sensor is unsuitable. The simulation assumes a supplied initial air temperature, holds outdoor temperature at its current value for each decision, and uses published prices assuming next-day release at 16:00 Helsinki time. The independent thermal plant receives actual historical weather.
+
+Each strategy starts after the same 24-hour warm-up and keeps thermal state across days. Static uses the usual target. Timed applies the historical four-plus-four rule. Shadow re-evaluates eligible opportunities each quarter, then follows a selected cycle through recovery unless observed comfort limits intervene. The live controller does not use this experiment. Offline runs substitute an explicit error floor for unavailable historical error groups, so these results cannot be treated as measured savings.
+
+Sum `eur` and `terminal` for each case and strategy. Terminal cost includes 24 hours of normal recovery at the last day's mean price plus any remaining heat deficit relative to static. The kWh and comfort columns cover the winter itself. The central scenario has a minimum error allowance of 5% of rated quarter energy. The other cases separately increase thermal inertia by 50%, reduce outdoor temperatures by 5 °C, or double the error floor. Track `outside_h`, `degree_h`, `below20_h` and the number of selected cycles alongside cost. Room hours are additive across zones.

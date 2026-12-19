@@ -12,7 +12,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
-from . import comparison, external, learning, tariff
+from . import comparison, evidence, external, learning, recovery, tariff
 from .calibration import from_recorder
 from .coast import assess
 from .const import DEFAULTS, DOMAIN, SOURCES
@@ -136,6 +136,8 @@ class Zone(DataUpdateCoordinator):
         self.observer = Observer(self)
         self.validation = Validation()
         self.comparison_model = None
+        self.research = None
+        self.checks = {}
         self.closed = False
         self.notice = ""
         self.expected = None
@@ -700,6 +702,21 @@ class Zone(DataUpdateCoordinator):
                     self.model if self.validation.ready else None,
                 )
                 await self.work(self.db.save, "external", cache)
+            self.research = None
+            self.checks = {}
+            try:
+                self.research, self.checks = await self.work(
+                    evidence.evaluate,
+                    self.db,
+                    [p for p in rowset if p.ts not in paused],
+                    training,
+                    ts,
+                    self.tz,
+                    self.external,
+                    pol.base,
+                )
+            except Exception:
+                _LOGGER.warning("Runtime checks unavailable", exc_info=True)
             self.last_train = ts
         if (
             cfg.get("phases")
@@ -902,6 +919,9 @@ class Zone(DataUpdateCoordinator):
             else None,
         }
         data.update(self.external.data)
+        data.update(
+            checks=self.checks, duty_bias=self.checks.get("bias"), duty_mae=self.checks.get("mae")
+        )
         rating_info = rating(cfg, self.calibration)
         label, watts, scale = rating_info
         cal = self.calibration or {}
@@ -1001,11 +1021,55 @@ class Zone(DataUpdateCoordinator):
                 and "static_cost" in data["schedule"][0]
             ):
                 await self.save_comparison(
-                    ts, state, slots[0], pol.base, data["schedule"][0], profile, decision.states[0]
+                    ts,
+                    state,
+                    slots[0],
+                    pol.base,
+                    data["schedule"][0],
+                    profile,
+                    decision.states[0],
+                    dict(
+                        at=int(when.timestamp()),
+                        control=bool(
+                            self.armed and not preview and data["status"] == "controlling"
+                        ),
+                        status=data["status"],
+                        source=cfg.get("price"),
+                        external=data.get("external_status", "Inactive"),
+                        phase=data.get("phase"),
+                    ),
+                )
+            if model.kw and ts == start:
+                try:
+                    shadow = await self.work(
+                        recovery.inspect,
+                        self.db,
+                        model,
+                        state,
+                        slots,
+                        pol,
+                        self.research,
+                        data.get("external_status", "Inactive"),
+                        obs.target,
+                        hold,
+                    )
+                    data.update(
+                        shadow=shadow,
+                        shadow_net=shadow.get("net"),
+                        shadow_target=shadow.get("target"),
+                    )
+                except Exception:
+                    _LOGGER.warning("Observation forecast unavailable", exc_info=True)
+            elif self.data.get("shadow") and self.last_slot == start:
+                data.update(
+                    {k: self.data.get(k) for k in ("shadow", "shadow_net", "shadow_target")}
                 )
         if start != self.last_slot or force:
             await self.work(
-                self.db.append, [], ts, {k: v for k, v in data.items() if k != "schedule"}
+                self.db.append,
+                [],
+                ts,
+                {k: v for k, v in data.items() if k not in ("schedule", "checks")},
             )
             self.last_slot = start
         self.async_set_updated_data(data)
@@ -1026,7 +1090,7 @@ class Zone(DataUpdateCoordinator):
         ):
             data[k + "_today"] = result.get(k)
 
-    async def save_comparison(self, ts, state, slot, base, row, mode, after):
+    async def save_comparison(self, ts, state, slot, base, row, mode, after, execution):
         if self.comparison_model and "static_cost" in row:
             await self.work(
                 comparison.record,
@@ -1040,6 +1104,7 @@ class Zone(DataUpdateCoordinator):
                 row,
                 mode,
                 after if row["phase"] == "Coast" else None,
+                execution,
             )
 
     async def apply(self, ts, obs, pol, data):

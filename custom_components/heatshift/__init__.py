@@ -60,6 +60,7 @@ async def async_remove_entry(hass, entry):
         shared = house(hass)
         async with shared.lock:
             await shared.store.async_remove()
+            shared.appliances = []
             shared.values = None
         async with shared.prediction_lock:
             await shared.prediction_store.async_remove()

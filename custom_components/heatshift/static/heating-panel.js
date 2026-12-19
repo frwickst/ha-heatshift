@@ -37,7 +37,10 @@ nav{margin:22px 0 14px;flex-wrap:wrap}
 .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .box{background:var(--panel);border:1px solid var(--border);border-radius:7px;padding:18px}
 .metric strong{display:block;font-size:clamp(24px,2.25vw,35px);font-weight:500;line-height:1.4;margin:6px 0;letter-spacing:-1px}
-.compare{margin-top:12px}.chart{margin:12px 0}.tools{flex-wrap:wrap}.tools select{background:#14161a}
+.compare{margin-top:12px}.audit .row,.audit p{flex-wrap:wrap;gap:6px;overflow-wrap:anywhere}
+#appliances select,#appliances input{display:block;width:100%;min-width:0;margin:5px 0 10px}
+#appliances fieldset{margin:12px 0;border:1px solid var(--border);min-width:0}
+#appliances label{display:block}#appliances summary{cursor:pointer}.chart{margin:12px 0}.tools{flex-wrap:wrap}.tools select{background:#14161a}
 svg{display:block;width:100%;touch-action:pan-y}svg text{font:12px system-ui;fill:var(--sub)}
 .detail{display:flex;gap:7px 18px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--border);padding-top:13px;font-size:13px}
 .detail span{color:var(--sub)}.detail b{font-weight:500;color:#fff}
@@ -297,6 +300,46 @@ class HeatShiftPanel extends HTMLElement{
    if(a==="future"||a==="past"){this.future=a==="future";if(this.metric==="plan_cost")this.metric="cost";this.render()}
    if(a.startsWith("days-")){this.days=Number(a.slice(5));this.load(this.zone.id)}
  }
+ loadSettings(){
+   if(!this.r.appliances)return ""
+   const states=Object.values(this.h.states||{})
+   const options=(value,ok)=>{
+     const choices=states.filter(ok)
+     if(value&&!choices.some(s=>s.entity_id===value))choices.unshift({entity_id:value,attributes:{}})
+     return '<option value="">None</option>'+choices.map(({entity_id:id,attributes:a})=>`<option value="${html(id)}" ${id===value?"selected":""}>${html(a.friendly_name||id)} · ${html(id)}</option>`).join("")
+   }
+   return `<form id="appliances" class="box"><details><summary>Scheduled loads · ${this.r.appliances.length} configured</summary>
+     <p>Forecast charging, sauna use or another appliance. Choose its own power meter and a date and time for the next run. Use average watts while running. This never switches a device on.</p>
+     <p>Use separate meters with no overlapping loads. Clear both selectors to remove an entry.</p>
+     ${[0,1,2].map(i=>{
+       const item=this.r.appliances[i]||{}
+       return `<fieldset><legend>Load ${i+1}</legend>
+       <label>Power sensor<select name="meter">${options(item.meter,s=>s.entity_id!==this.r.sources.load&&s.entity_id.startsWith("sensor.")&&["W","kW"].includes(s.attributes.unit_of_measurement))}</select></label>
+       <label>Scheduled start<select name="start">${options(item.start,s=>s.attributes.device_class==="timestamp"||s.entity_id.startsWith("datetime.")||s.attributes.has_date&&s.attributes.has_time)}</select></label>
+       <label>Average power · W<input type="number" min="1" max="50000" name="watts" value="${item.watts??""}"></label>
+       <label>Duration · min<input type="number" min="1" max="2880" name="minutes" value="${item.minutes??""}"></label></fieldset>`
+     }).join("")}
+     <button type="submit" class="primary">Save loads</button><p role="status"></p></details></form>`
+ }
+ async saveLoads(form){
+   const msg=form.querySelector("[role=status]")
+   const items=[...form.querySelectorAll("fieldset")].map(f=>{
+     const {meter,start,watts,minutes}=f.elements
+     return {meter:meter.value,start:start.value,watts:Number(watts.value),minutes:Number(minutes.value)}
+   }).filter(x=>x.meter||x.start)
+   if(items.some(x=>!x.start||!x.meter||!x.watts||!x.minutes)){msg.textContent="Fill in all four fields for each selected load.";return}
+   const submit=form.querySelector("button")
+   submit.disabled=true
+   try{
+     await this.h.callWS({type:"heatshift/appliances",previous:this.r.appliances,items})
+     this.r.appliances=items
+     this.dirty=false
+     form.querySelector("summary").textContent="Scheduled loads · "+items.length+" configured"
+     msg.textContent="Forecast settings saved."
+     this.root.querySelectorAll("#defaults button,#defaults input,.sources button").forEach(b=>b.disabled=false)
+   }catch(e){msg.textContent=e.message||"Unable to save loads."}
+   finally{submit.disabled=false}
+ }
  settingsPage(header){
    const {defaults:v,limits,zones}=this.r
    const line=(key,label,unit="",step="any")=>{
@@ -309,6 +352,7 @@ class HeatShiftPanel extends HTMLElement{
      <div class="row"><h2>Settings</h2><a href="${manage}">Manage thermostats ↗</a></div>
      <p class="notice">Choose a source to update it for all zones. You can edit settings with HeatShift off.</p>
      ${this.sourceSettings()}
+     ${this.loadSettings()}
      <h3>Household defaults</h3>
      <p class="notice">Applies to new and existing zones. Custom values stay in place. Thermostat and room limits always take priority.</p>
      <form id="defaults">
@@ -334,11 +378,15 @@ class HeatShiftPanel extends HTMLElement{
      <div class="save-bar"><p role="status" id="feedback">${this.saved?"Defaults saved.":""}</p><div class="row"><button type="button" data-action="factory">Reset defaults</button><button type="submit" class="primary">Save defaults</button></div></div>
      </form></div></main>`
    this.saved=false
+   this.root.querySelector("#appliances")?.addEventListener("input",()=>{
+     this.dirty=true
+     this.root.querySelectorAll("#defaults button,#defaults input,.sources button").forEach(b=>b.disabled=true)
+   })
    const form=this.root.querySelector("#defaults")
    form.oninput=()=>{
      this.dirty=true
      form.querySelector("#feedback").textContent="Save or discard changes before editing sources."
-     this.root.querySelectorAll(".sources button").forEach(b=>b.disabled=true)
+     this.root.querySelectorAll(".sources button,#appliances button,#appliances input,#appliances select").forEach(b=>b.disabled=true)
    }
  }
  async saveDefaults(form){
@@ -396,13 +444,15 @@ class HeatShiftPanel extends HTMLElement{
        </div>
        <div class="row energy-key">${index?"":`<small class="mint">■ Recorded ${energy(day.used)}</small>`}${saved?'<small class="orange">━ Predicted</small>':""}${rebuilt?'<small class="orange">┄ Reconstructed</small>':""}${day.estimated!=null?`<small class="orange">▧ Estimated ${energy(day.estimated)}</small>`:""}</div>
        <p class="inspect" aria-live="polite">${peak&&day.projected!=null?"Peak · "+time(peak,hours.indexOf(peak))+" · "+energy(peak.actual+peak.forecast)+(peak.cost!=null?" · "+eur(peak.cost):""):"Incomplete meter history"}</p>
+       ${day.split_minutes?`<p>${num(day.split_minutes/60,1," h")} itemised · Other ${energy(day.components.base)} · Heating ${energy(day.components.heating)} · Scheduled ${energy(day.components.appliances)}</p>`:""}
        ${day.missing_minutes?`<p>${day.missing_minutes} min without enough data for a full estimate.</p>`:""}
      </section>`
    }
    return `<section class="box power"><div class="row home-title"><h3>Home electricity</h3><span><small>Now</small> ${num(el.watts==null?null:el.watts/1000,2," kW")}</span></div>
      <div class="day-grid">${days.map(dayBlock).join("")}</div>
+     ${el.warnings?.length?`<p>${el.warnings.map(html).join(" · ")}</p>`:""}
      <details class="load-help"><summary>How the estimate works</summary>
-     <p>Bars show hourly household use in kWh, including heating. Solid bars show meter readings. Stripes estimate future use and gaps from the median for that hour over the previous seven days. The two days use the same scale.</p>
+     <p>Bars show hourly household use in kWh, including heating. Solid bars show meter readings. Stripes estimate use from the previous seven days. Where histories match, we subtract tracked loads before taking the hourly median, then add scheduled loads and controlled heating once. Other use includes any untracked loads. The two days use the same scale.</p>
      <p>Orange lines show the last prediction saved before each hour. Dashed lines reconstruct it from prior days when no prediction was saved. Select a completed hour to see recorded minus predicted use.</p>
      <p>Costs use the selected zone’s 15-minute prices and variable fees. A daily cost appears once every interval has a price. Select a bar for its energy and cost.</p>
      ${el.gap_minutes?`<p>Today’s meter history is missing ${el.gap_minutes} min.</p>`:""}</details></section>`
@@ -547,6 +597,7 @@ class HeatShiftPanel extends HTMLElement{
  async save(e){
   e.preventDefault()
   const form=e.target
+  if(form.id==="appliances")return this.saveLoads(form)
   if(form.id==="defaults")return this.saveDefaults(form)
   const values=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,Number(v)]))
   if(form.elements.no_late_boost)values.no_late_boost=form.elements.no_late_boost.checked
@@ -605,7 +656,7 @@ class HeatShiftPanel extends HTMLElement{
   if(!this.r.enabled||!zones.length)return ""
   const r=z.relay||{},cal=r.calibration,m=r.response||{},period=r.periods
   const runtime=v=>Number.isFinite(v)?(v<60?num(v,1," min"):num(v/60,1," h")):"—"
-  return `<section class="box relays"><div class="row"><h3>Floor heating</h3><span class="tag">Today</span></div>
+  return `<section class="box relays"><div class="row"><h3>Heating relays</h3><span class="tag">Today</span></div>
     <div class="relayline"><small>Zone</small><small>Relay</small><small>Now</small><small>On time</small><small>Cost</small></div>
     ${zones.map(v=>{
       const a=v.relay,t=a.periods?.today,lit=a.watts>0?"lit":""
@@ -617,10 +668,10 @@ class HeatShiftPanel extends HTMLElement{
       ${[["Today","today"],["Month","month"],["Year","year"]].map(([label,key])=>`<p class="row"><span>${label}</span><span>${num(period[key].energy,2," kWh")} · ${relayCost(period[key].cost)}</span></p>`).join("")}
       <p>${html(cal.confidence)} · ${cal.pairs} matched cycles${cal.watts?` · ${cal.watts} W from meter`:""}</p>
       ${r.counter_delta!=null?`<p>Device counter · ${num(r.counter_delta,2," kWh")} in ${num(r.counter_hours,1," h")}${r.counter_estimate!=null?" · Relay "+num(r.counter_estimate,2," kWh"):""}. Reports may lag.</p>`:""}</section>
-      <section><div class="tag">Floor response · preview</div>
+      <section><div class="tag">Thermal response · preview</div>
       ${m.gain?`<p>${num(m.gain,2,"°C/kWh")} · ${num(m.delayed,0,"%")} delayed</p>
         <p>Cooling ${num(m.cooling,2,"°C/h")} · Reserve ${num(m.reserve,2," kWh")}</p>
-        <p>${m.limit!=null?`Lower floor limit in about ${m.limit} min`:m.reserve!=null?"Above floor limit for the next 2 h":"Waiting for recent readings"}</p>`:
+        <p>${m.limit!=null?`Lower probe limit in about ${m.limit} min`:m.reserve!=null?"Above probe limit for the next 2 h":"Waiting for recent readings"}</p>`:
         `<p>${m.windows??0} half-hour samples. Learning from heating and cooling. Estimates appear after a validation check.</p>`}
         <p>For comparison only. Heating decisions are unchanged.</p></section></div></details>`:""}
     </section>`
@@ -630,15 +681,33 @@ class HeatShiftPanel extends HTMLElement{
   if(!c)return ""
   const error=c.count?`2 h mean absolute error · ${num(c.probe,2,"°C")} probe${c.air!=null?" · "+num(c.air,2,"°C")+" air":""} (${c.count} checks)`:"Waiting for paired two-hour forecasts and readings."
   const energy=c.matched_minutes?`<p>First-quarter forecasts totalled ${num(c.predicted,2," kWh")}. Relay runtime indicates ${num(c.observed,2," kWh")} over the same ${num(c.matched_minutes/60,2," h")} of automatic operation.</p>`:""
-  return `<details class="load-help"><summary>Forecast checks · last 24 h</summary><p>${error}</p>${energy}<p>Power estimate · ${this.zone.data.weather_duty?"includes a validated outdoor temperature adjustment":"no separate weather adjustment"}. Relay estimates use the configured circuit power.</p></details>`
+  return `<details class="load-help"><summary>Forecast checks · last 24 h</summary><p>${error}</p>${Object.entries(c.by_target||{}).map(([k,v])=>`<p>${k==="steady"?"Steady target":"Target changed"} · ${num(v.mae,2,"°C")} mean error · ${v.n} forecasts</p>`).join("")}${energy}<p>Power estimate · ${this.zone.data.weather_duty?"includes a validated outdoor temperature adjustment":"no separate weather adjustment"}. Relay estimates use the configured circuit power.</p></details>`
+ }
+ research(d){
+   const c=d.checks,a=d.shadow
+   if(!c&&!a)return ""
+   const errors=groups=>Object.entries(groups||{}).map(([k,v])=>`<p>${k==="steady"?"Steady target":"Target changed"} · ${v.n} checks · ${num(v.mae,2,"°C")} vs ${num(v.flat,2,"°C")} unchanged</p>`).join("")
+   return `<details class="box audit"><summary>Model checks · observation only</summary>
+     <p>${html(a?.reason||"Waiting for a validated plan")}${a?.net!=null?` · ${relayCost(a.net)} after reserve and error · ${num(a.target,1,"°C")} initially, recovered by ${this.when(a.until)}`:""}</p>
+     ${a?.steady?.length?`<p>With the current target held for ${num(a.steady.length/4,2," h")} · ${num(a.steady.reduce((s,r)=>s+r.energy,0),2," kWh")} · ending probe ${num(a.steady.at(-1).probe,1,"°C")}</p>`:""}
+     <p>${c?.start?this.when(c.start):"Last complete day"} · ${c?.checks||0} matched quarters · ${c?.valid?"beat average runtime":"collecting evidence"}</p>
+     ${c?.mae!=null?`<p>Mean error ${num(c.mae,3," kWh")} per quarter · overall bias ${num(c.bias,2," kWh")} (${relayCost(c.cost_bias)})</p>`:""}
+     ${errors(c?.temperature)}
+     ${c?.groups?.length?`<details><summary>By target and outdoor temperature</summary>${c.groups.map(g=>`<p>${g.target}° · ${g.outside} to &lt;${g.outside+5}° outdoors · ${html(g.source)} · ${g.n} quarters · bias ${num(g.bias,3," kWh")} / ${relayCost(g.cost_bias)}</p>`).join("")}</details>`:""}
+     ${Object.entries(c?.warmth||{}).map(([key,v])=>`<p>${html(key)} · extra probe rise ${num(v,2,"°C")} per quarter</p>`).join("")}
+     <p>Bias is predicted minus recorded. Temperature checks replay the actual targets for two hours. These tests never change a thermostat.</p></details>`
  }
  observed(o){
-  if(!o?.minutes)return ""
-  const gap=v=>Math.abs(v)<.00005?"level":relayCost(Math.abs(v))+(v>0?" below model":" above model")
-  return `<div class="box relays"><div class="row"><h3>Controlled heating</h3><span class="tag">${num(o.minutes/60,2," h matched")}</span></div>
-    <p class="row"><b>HeatShift · relay estimate</b><strong class="orange">${relayCost(o.actual)}</strong></p>
-    <p class="row"><span>Usual target · ${relayCost(o.static)}</span><span class="${o.vs_static>=0?"mint":"orange"}">${gap(o.vs_static)}</span></p>
-    <p>The difference includes model error. It compares relay runtime with the usual target simulation over the same fully tracked automatic intervals.</p></div>`
+  if(!o)return ""
+  const hours=n=>num((n||0)/60,2," h")
+  return `<div class="box relays audit"><div class="row"><h3>Controlled heating</h3><span class="tag">${hours(o.minutes)} matched</span></div>
+    <p class="row"><b>${html(o.evidence||"Insufficient evidence")}</b>${o.evidence&&o.vs_static!=null?`<strong>${relayCost(Math.abs(o.vs_static))}</strong>`:""}</p>
+    ${o.minutes?`<p>Relay estimate ${relayCost(o.actual)} · usual target model ${relayCost(o.static)}</p>`:""}
+    <p>Advisory ${hours(o.advisory)} · Unverified ${hours(o.unverified)} · No plan ${hours(o.missing)}</p>
+    <details><summary>Coverage and baseline error</summary>
+    <p>Only fully priced, confirmed automatic quarters count. Savings need recovered temperatures and a difference larger than the fixed-target error allowance (${relayCost(o.uncertainty)}).</p>
+    ${o.advisory?`<p>Advisory simulation · usual minus proposed ${relayCost(o.advisory_delta)}. Excluded from savings.</p>`:""}
+    ${(o.reference||[]).map(g=>`<p>${g.target}° · ${g.outside} to &lt;${g.outside+5}° outdoors · ${html(g.external)} · ${g.quarters} quarters · bias ${num(g.bias,3," kWh")} / ${relayCost(g.cost_bias)}</p>`).join("")}</details></div>`
  }
  render(){
   this.relayOpen=this.root.querySelector("#relay-info")?.open??this.relayOpen
@@ -688,13 +757,13 @@ class HeatShiftPanel extends HTMLElement{
     <div class="box chart"><div class="tools"><h3>${f?"Planned heating":"Recorded history"}</h3><select id="metric" aria-label="Graph metric">${Object.entries(labels).filter(([v])=>v!=="plan_cost"||!f).map(([v,n])=>`<option value="${v}" ${v===this.metric?"selected":""}>${n}</option>`).join("")}</select></div>
     <p class="notice">${f?`15 min intervals · ${num(minutes,0," min")} outside range`:span+(this.r.recorder_history?" · Includes Recorder history":"")}</p>
     <div id="plot"></div><div class="detail" id="detail"></div>${f&&rows.length?this.forecastAccuracy():""}</div>
-    ${!f?this.observed(h.observed):""}
+    ${!f?this.observed(h.observed):this.research(d)}
     <div class="box compare"><div class="row"><h3>Cost comparison</h3><span class="tag">${f?"Forecast":num(comp.comparison_minutes/60,1," h matched")}</span></div>
     ${planned!=null?`<div style="display:grid;grid-template-columns:1fr auto auto;gap:8px 14px;align-items:center;margin:14px 0;font-size:13px;font-variant-numeric:tabular-nums">
     <small>Strategy</small><small style="text-align:right">Cost</small><small style="text-align:right">Plan difference</small>
     ${[["Static",comp.static_cost,comp.vs_static],["HeatShift",planned,null]].map(([label,v,diff],i)=>`<span class="${i===1?"orange":""}">${label}</span><b style="text-align:right">${eur(v)}</b><span style="text-align:right" class="${diff>0?"mint":diff<0?"orange":""}">${delta(diff)}</span>`).join("")}</div>
-    <p>${f?"Same price intervals, before any end-of-plan recovery reserve.":"First recommendation per completed quarter. These modeled costs are separate from recorded usage."}</p>`:`<p>${f?"Waiting for a calibrated plan.":"Comparison starts after the first complete quarter with a plan. Missing intervals are excluded."}</p>`}
-    <details><summary>How the estimates work</summary><p>HeatShift estimates the cost of holding the usual target and the cost of following your selected profile. Each forecast tracks its own temperature. History resets at midnight, after a gap or when the profile or usual target changes.</p></details></div>
+    <p>${f?"Same price intervals, before any end-of-plan recovery reserve.":"Simulation only. Includes advisory recommendations while the zone was disarmed."}</p>`:`<p>${f?"Waiting for a calibrated plan.":"Comparison starts after the first complete quarter with a plan. Missing intervals are excluded."}</p>`}
+    <details><summary>How the estimates work</summary><p>HeatShift estimates the cost of holding the usual target and the cost of following your selected profile. Each forecast tracks its own temperature. New simulations carry across midnight and restart after gaps or profile or usual target changes.</p></details></div>
     ${on&&z.mode==="tariff"?`<div class="box profile"><div class="row"><h3>Tariff · preview only</h3><span class="mint">Control disabled</span></div><p>${d.published_quarters?num(d.published_quarters/4,2," h")+" of published prices available. The forecast covers up to 48 h.":html(d.status)} Targets are simulated at 15-minute intervals within your configured limits.</p></div>`:""}
     ${on&&z.mode==="savings"?`<div class="box profile">
     <div class="row"><h3>Savings · ${html(d.tier||"Waiting for data")}</h3><span class="mint">${num(s.ideal,1,"°C")} preferred</span></div>

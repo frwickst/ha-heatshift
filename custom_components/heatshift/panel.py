@@ -8,7 +8,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from . import external, relay
-from .comparison import forecast_check, recorded, totals
+from .comparison import audit, forecast_check, recorded, totals
 from .const import DOMAIN
 from .dashboard import dashboard
 from .energy import interval, rating, summary
@@ -122,6 +122,7 @@ async def overview(hass, connection, msg):
     shared = house(hass)
     if shared.values is not None:
         result["sources"] = shared.values
+        result["appliances"] = shared.appliances
         result["defaults"] = shared.defaults
         result["factory"] = PREFERENCES
         result["limits"] = LIMITS
@@ -139,7 +140,15 @@ async def overview(hass, connection, msg):
         graph = result["history"]
         pairs = await z.work(recorded, z.db, graph["start"], now)
         graph["comparison"] = totals(pairs)
-        graph["observed"] = relay.compare(pairs, ledger)
+        audit_start = min(graph["start"], now - 14 * 86400)
+        graph["observed"] = await z.work(
+            audit,
+            await z.work(recorded, z.db, audit_start, now),
+            await z.work(z.db.relay_ledger, audit_start, now),
+            graph["start"],
+            now,
+            rows,
+        )
         graph["relay"] = relay.period(ledger, graph["start"], now)
         # Bucket by quarter start. Never add overlapping full forecasts.
         grouped = {}
@@ -320,8 +329,60 @@ async def guided_learning(hass, connection, msg):
     connection.send_result(msg["id"], True)
 
 
+@ws.websocket_command(
+    {
+        "type": DOMAIN + "/appliances",
+        vol.Required("previous"): list,
+        vol.Required("items"): [
+            {
+                vol.Required("meter"): str,
+                vol.Required("start"): str,
+                vol.Required("watts"): int,
+                vol.Required("minutes"): int,
+            }
+        ],
+    }
+)
+@ws.require_admin
+@ws.async_response
+async def set_appliances(hass, connection, msg):
+    from .household import validate
+
+    shared = house(hass)
+    async with shared.lock:
+        if shared.values is None or shared.appliances != msg["previous"]:
+            connection.send_error(msg["id"], "stale", "Refresh the settings and try again.")
+            return
+        try:
+            validate(
+                hass,
+                msg["items"],
+                {
+                    shared.values.get("load"),
+                    *(z.cfg.get(key) for z in zones(hass) for key in ("load", "meter")),
+                    *(z.observer.ids.get("power") for z in zones(hass)),
+                },
+            )
+        except ValueError as exc:
+            connection.send_error(msg["id"], "invalid_settings", str(exc))
+            return
+        await shared.store.async_save(
+            dict(sources=shared.values, defaults=shared.defaults, appliances=msg["items"])
+        )
+        shared.appliances = msg["items"]
+    connection.send_result(msg["id"], True)
+
+
 async def setup_panel(hass):
-    for handler in (overview, tune, set_master, set_source, set_defaults, guided_learning):
+    for handler in (
+        overview,
+        tune,
+        set_master,
+        set_source,
+        set_defaults,
+        guided_learning,
+        set_appliances,
+    ):
         ws.async_register_command(hass, handler)
     await panel_custom.async_register_panel(
         hass,
@@ -329,6 +390,6 @@ async def setup_panel(hass):
         "heatshift-panel",
         sidebar_title="HeatShift",
         sidebar_icon="mdi:heating-coil",
-        module_url="/heatshift-assets/heating-panel.js?v=1.16.0",
+        module_url="/heatshift-assets/heating-panel.js?v=1.17.0",
         require_admin=True,
     )

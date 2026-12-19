@@ -22,6 +22,7 @@ def run(folder):
     quotes = {ts: 9 + ((ts - start) // 3600 * 11) % 16 for ts in range(start, end, 900)}
     values = {ts: 1000 + (ts // 3600 * 317) % 2500 for ts in range(start - 7 * 86400, now, 300)}
     fixture.update(
+        appliances=[],
         defaults=PREFERENCES,
         factory=PREFERENCES,
         limits=LIMITS,
@@ -31,6 +32,14 @@ def run(folder):
     for i, bar in enumerate(fixture["electricity"]["hours"]):
         bar["prediction_source"] = "reconstructed" if i < 2 else "saved"
     for z in fixture["zones"]:
+        z["data"]["checks"] = dict(
+            temperature=dict(steady=dict(n=20, mae=0.1, flat=0.2)),
+            checks=90,
+            valid=True,
+            mae=0.025,
+            cost_bias=0.02,
+            bias=0.4,
+        )
         z["room_sensor"] = "sensor.room"
         z["data"].update(power_method="Relay estimate", air=21.4)
         z["settings"].update(air_low=19, air_high=24)
@@ -93,6 +102,7 @@ def run(folder):
           for(const [entity_id,attributes] of [
             ["climate.sauna",{friendly_name:"Sauna"}],["switch.stove",{friendly_name:"Stove"}],
             ["sensor.power",{unit_of_measurement:"W",friendly_name:"House meter"}],
+            ["sensor.charger",{unit_of_measurement:"kW"}],["sensor.next_charge",{device_class:"timestamp"}],
             ["sensor.price",{raw_today:[{}]}],["weather.home",{temperature_unit:"°C"}]
           ])states[entity_id]={entity_id,attributes}
           document.querySelector("heatshift-panel").hass={states,callWS:async msg=>{
@@ -102,6 +112,7 @@ def run(folder):
               return true
             }
             if(msg.type==="heatshift/master"){window.gate=msg.enabled;return msg.enabled}
+            if(msg.type==="heatshift/appliances"){r.appliances=msg.items;window.loads=msg.items;return true}
             if(msg.type==="heatshift/defaults"){r.defaults=msg.settings;return true}
             let selected=msg.zone||r.selected
             if(msg.settings){window.airMode=msg.air_on_change;window.tuned=msg.external;r.zones.find(z=>z.id===selected).settings=msg.settings;return true}
@@ -186,7 +197,7 @@ def run(folder):
         )
         page.locator("[data-action=source-load]").click()
         page.get_by_role("searchbox").fill("meter")
-        page.get_by_text("House meter", exact=False).click()
+        page.locator("#picker").get_by_text("House meter", exact=False).click()
         page.locator("#picker .primary").click()
         page.locator(".sources").get_by_text("House meter").wait_for()
         assert page.evaluate("window.edit") == dict(
@@ -199,6 +210,16 @@ def run(folder):
             assert page.locator("#picker").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
             page.get_by_text("Cancel", exact=True).click()
         assert page.locator(".sources").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        assert page.locator("main").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        page.locator("#appliances summary").click()
+        load = page.locator("#appliances fieldset").first
+        load.locator("[name=meter]").select_option("sensor.charger")
+        load.locator("[name=start]").select_option("sensor.next_charge")
+        load.locator("[name=watts]").fill("5000")
+        load.locator("[name=minutes]").fill("90")
+        page.locator("#appliances .primary").click()
+        page.get_by_text("Forecast settings saved.").wait_for()
+        assert page.evaluate("window.loads")[0]["minutes"] == 90
         assert page.locator("main").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
         page.locator("#defaults input[name=ideal]").fill("21.5")
         page.locator("#defaults .primary").click()
@@ -240,6 +261,7 @@ def run(folder):
                 page.locator(".relays").first.screenshot(path=folder / f"relay-{width}.png")
             page.locator("#relay-info summary").click()
             assert "Grey idle" in page.locator("#plot").inner_text()
+            assert "Insufficient evidence" in page.locator("main").inner_text()
             assert "Controlled heating" in page.locator("main").inner_text()
             for action in ["past", "future"]:
                 page.locator(f'[data-action="{action}"]').click()

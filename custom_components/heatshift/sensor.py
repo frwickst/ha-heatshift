@@ -16,6 +16,12 @@ RELAY = {
     "relay_actual": ("Controlled relay cost today", "EUR"),
     "relay_static": ("Matching static cost today", "EUR"),
     "relay_vs_static": ("Relay saving versus static today", "EUR"),
+    "relay_evidence": ("Savings evidence", None),
+    "relay_missing": ("Missing plan minutes today", "min"),
+    "relay_advisory_delta": ("Advisory difference today", "EUR"),
+    "relay_advisory": ("Advisory minutes today", "min"),
+    "relay_unverified": ("Unverified minutes today", "min"),
+    "relay_uncertainty": ("Baseline error allowance today", "EUR"),
     "relay_gain": ("Observed floor response", "°C/kWh"),
     "relay_delayed": ("Delayed heat fraction", "%"),
     "relay_cooling": ("Floor cooling rate", "°C/h"),
@@ -35,6 +41,10 @@ RELAY = {
 }
 
 METRICS = {
+    "duty_bias": ("Held-out energy bias", "kWh"),
+    "duty_mae": ("Held-out quarter error", "kWh"),
+    "shadow_net": ("Experimental cycle after reserve", "EUR"),
+    "shadow_target": ("Experimental target only", "°C"),
     "external_status": ("External heat", None),
     **RELAY,
     "status": ("Status", None),
@@ -89,7 +99,7 @@ METRICS = {
     "vs_static": ("Forecast saving versus static", "EUR"),
     "static_cost_today": ("Modeled static cost today", "EUR"),
     "plan_cost_today": ("Modeled plan cost today", "EUR"),
-    "vs_static_today": ("Modeled saving versus static today", "EUR"),
+    "vs_static_today": ("Simulated plan difference today", "EUR"),
     "comparison_minutes_today": ("Compared today", "min"),
     "baseline_cost": ("Forecast usual cost", "EUR"),
     "usual": ("Usual target", "°C"),
@@ -143,7 +153,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     def enabled(key):
         if key in RELAY:
-            return cfg["kind"] == "floor" and not cfg.get("meter")
+            return (
+                cfg["kind"] == "floor" or (cfg["kind"] == "room" and cfg.get("rated_w"))
+            ) and not cfg.get("meter")
         if key.startswith("air") and key != "air_limit_in":
             return bool(cfg.get("air"))
         if key == "stored":
@@ -169,7 +181,7 @@ class Reading(ZoneEntity, SensorEntity):
             self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_icon = "mdi:chart-line" if unit else "mdi:home-thermometer-outline"
         if (
-            key.startswith("learning_")
+            key.startswith(("learning_", "duty_", "shadow_"))
             or key in RELAY
             or key
             in (
@@ -207,6 +219,29 @@ class Reading(ZoneEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        if self.key == "shadow_target":
+            trial = self.coordinator.data.get("shadow", {})
+            return {
+                k: trial[k]
+                for k in ("reason", "gross", "margin", "reserve", "until", "targets")
+                if k in trial
+            }
+        if self.key == "duty_mae":
+            checks = self.coordinator.data.get("checks", {})
+            return {
+                k: checks[k]
+                for k in (
+                    "start",
+                    "end",
+                    "training",
+                    "checks",
+                    "reference",
+                    "valid",
+                    "cost_bias",
+                    "temperature",
+                )
+                if k in checks
+            }
         if self.key == "external_status":
             return {
                 k: v

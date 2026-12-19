@@ -9,9 +9,10 @@ from statistics import mean, median
 
 from . import comparison, external
 from .energy import daily, priced, projection, rating
+from .household import breakdown
 from .inputs import backfill, policy, power, quote_map, read, supports
 from .planner import make_slots, plan
-from .runtime import at_night, learn
+from .runtime import at_night, learn, master
 from .savings import readiness, review_required
 from .thermal import STEP, initial, number
 
@@ -32,7 +33,7 @@ def price_days(quotes, now, tz):
     ]
 
 
-def load_profile(readings, now, tz, quotes=None):
+def load_profile(readings, now, tz, quotes=None, split=None):
     """Use completed 5-minute means and prior days at the same local time, once each."""
     start, end, stop = boundaries(now, tz)
     first_day = datetime.fromtimestamp(start, tz).date() - timedelta(days=7)
@@ -48,15 +49,17 @@ def load_profile(readings, now, tz, quotes=None):
         if len(values) >= 10:
             hourly[hour].append(mean(values))
     typical = {hour: median(values) for hour, values in hourly.items()}
-    today = _day(readings, now, tz, prices, typical, start, end)
-    today["tomorrow"] = _day(readings, now, tz, prices, typical, end, stop)
+    split = split or {}
+    today = _day(readings, now, tz, prices, typical, start, end, split)
+    today["tomorrow"] = _day(readings, now, tz, prices, typical, end, stop, split)
     return today
 
 
-def _day(readings, now, tz, prices, typical, start, end):
+def _day(readings, now, tz, prices, typical, start, end, split):
     """Bill each five-minute block at its published quarter price."""
     bars = []
     known = predicted = missing = 0
+    parts = defaultdict(float)
     for t in range(start, end, 300):
         if not (t - start) % 3600:
             typical_w = typical.get(datetime.fromtimestamp(t, tz).hour)
@@ -77,6 +80,13 @@ def _day(readings, now, tz, prices, typical, start, end):
             slot["actual"] += watts / 12000
             slot["recorded_minutes"] += 5
             known += 1
+        elif t in split:
+            watts = sum(split[t].values())
+            slot["forecast"] += watts / 12000
+            slot["split"] = slot.get("split", 0) + 5
+            for key, w in split[t].items():
+                parts[key] += w / 12000
+            predicted += 1
         elif (estimate := typical.get(datetime.fromtimestamp(t, tz).hour)) is not None:
             watts = estimate
             slot["forecast"] += watts / 12000
@@ -91,10 +101,15 @@ def _day(readings, now, tz, prices, typical, start, end):
             slot["cost"] = None
         elif slot["cost"] is not None:
             slot["cost"] += watts / 12000 * price / 100
+    for bar in bars:
+        if bar.get("split") and bar["at"] >= now and not bar["missing"]:
+            bar["prediction"] = bar["forecast"]
     used = sum(b["actual"] for b in bars)
     estimate = sum(b["forecast"] for b in bars)
     return dict(
         hours=bars,
+        components=dict(parts),
+        split_minutes=sum(b.get("split", 0) for b in bars),
         projected_cost=sum(b["cost"] for b in bars)
         if all(b["cost"] is not None for b in bars)
         else None,
@@ -147,7 +162,10 @@ async def capture_predictions(hass, shared, gate, when):
             return
         readings = await snapshot(hass, shared, "load", (load, now), power_means, load, now, tz)
         if readings and gate.enabled and gate.zones:
-            await attach_predictions(shared, load, load_profile(readings, now, tz), now, tz, True)
+            split, _ = await breakdown(hass, shared, gate, load, readings, now, tz)
+            await attach_predictions(
+                shared, load, load_profile(readings, now, tz, split=split), now, tz, gate.enabled
+            )
 
 
 def power_means(hass, entity, now, zone):
@@ -274,9 +292,18 @@ async def dashboard(hass, shared, z, now, days, enabled):
         if load
         else {}
     )
+    split, warnings = (
+        await breakdown(hass, shared, master(hass), load, means, now, z.tz)
+        if means and enabled
+        else ({}, [])
+    )
     result = dict(
         prices=price_days(quotes, now, z.tz),
-        electricity=dict(watts=power(get("load")), **load_profile(means or {}, now, z.tz, quotes)),
+        electricity=dict(
+            watts=power(get("load")),
+            warnings=warnings,
+            **load_profile(means or {}, now, z.tz, quotes, split),
+        ),
     )
     await attach_predictions(shared, load, result["electricity"], now, z.tz, enabled)
     rows = await z.work(z.db.samples, now, days if enabled else max(10, days))

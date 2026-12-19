@@ -188,12 +188,24 @@ def test_forecast_matches_closed_intervals_only(tmp_path):
         for i in range(2):
             conn.execute(
                 "INSERT INTO comparisons VALUES (?,?)",
-                (ts + i * 900, json.dumps({"forecast_energy": 0.12})),
+                (
+                    ts + i * 900,
+                    json.dumps(
+                        {
+                            "forecast_energy": 0.12,
+                            "issued": {"control": True, "at": ts + i * 900 + 12},
+                            "target": 23,
+                        }
+                    ),
+                ),
             )
         for i in range(6):
             conn.execute(
                 "INSERT INTO relay_blocks VALUES (?,?)",
-                (ts + i * 300, json.dumps({"energy": 0.05, "supervised": i != 5})),
+                (
+                    ts + i * 300,
+                    json.dumps({"energy": 0.05, "supervised": i != 5, "acknowledged": 23}),
+                ),
             )
     check = forecast_check(db, ts + 7200)
     assert check["count"] == 1

@@ -1,8 +1,10 @@
 """Matched estimates for HeatShift and a constant thermostat target."""
 
-from datetime import datetime
+from collections import defaultdict
+from dataclasses import asdict, astuple
+from statistics import mean
 
-from .thermal import STEP
+from .thermal import STEP, Model, State
 
 
 def forecast(m, initial, slots, pol, data):
@@ -15,15 +17,11 @@ def forecast(m, initial, slots, pol, data):
     data["vs_static"] = data["static_cost"] - data["cost"]
 
 
-def record(db, ts, tz, m, initial, slot, base, row, mode, off_state=None):
+def record(db, ts, tz, m, initial, slot, base, row, mode, off_state=None, execution=None):
     """Freeze each quarter's first recommendation once. Roll all strategies separately."""
     import json
-    from dataclasses import astuple
 
-    from .thermal import State
-
-    day = datetime.fromtimestamp(ts, tz).date().isoformat()
-    key = [day, base, mode]
+    key = [base, mode]
     with db.connect() as conn:
         old = conn.execute("SELECT detail FROM comparisons WHERE ts=?", (ts - STEP,)).fetchone()
         prev = json.loads(old[0]) if old else {}
@@ -31,6 +29,14 @@ def record(db, ts, tz, m, initial, slot, base, row, mode, off_state=None):
         result = {
             "key": key,
             "states": {},
+            "issued": execution,
+            "model": asdict(m),
+            "initial": astuple(initial),
+            "base": base,
+            "target": row["target"],
+            "price": slot.price,
+            "outside": slot.outside,
+            "sun": slot.sun,
             "forecast_energy": row.get("energy"),
             "forecast_cost": row.get("cost"),
         }
@@ -89,20 +95,42 @@ def forecast_check(db, now, hours=24):
             "SELECT ts,detail FROM decisions WHERE ts BETWEEN ? AND ?", (start, now - 7200)
         ).fetchall()
     floor, air = [], []
+    groups = defaultdict(list)
     for ts, raw in saved:
         if ts % STEP or ts not in rows or (sample := rows.get(ts + 7200)) is None:
             continue
         d = json.loads(raw)
         if d.get("predicted") is not None:
             floor.append(abs(d["predicted"] - sample.probe))
+            path = [rows.get(t) for t in range(ts, ts + 7200, 300)]
+            if all(path):
+                tag = "changed" if len({s.target for s in path}) > 1 else "steady"
+                groups[tag].append((floor[-1], abs(rows[ts].probe - sample.probe)))
         if d.get("air_predicted") is not None and sample.air is not None:
             air.append(abs(d["air_predicted"] - sample.air))
     estimates = []
     for ts, row in pairs:
         parts = [ledger.get(t) for t in range(ts, ts + STEP, 300)]
-        if row.get("forecast_energy") is not None and all(p and p["supervised"] for p in parts):
+        issued = row.get("issued")
+        if (
+            issued
+            and issued["control"]
+            and ts <= issued["at"] <= ts + 25
+            and row.get("forecast_energy") is not None
+            and all(
+                p
+                and p["supervised"]
+                and p.get("acknowledged") is not None
+                and abs(row["target"] - p["acknowledged"]) < 0.05
+                for p in parts
+            )
+        ):
             estimates.append((row["forecast_energy"], sum(p["energy"] for p in parts)))
     return dict(
+        by_target={
+            k: dict(n=len(v), mae=mean(x for x, _ in v), flat=mean(y for _, y in v))
+            for k, v in groups.items()
+        },
         count=len(floor),
         probe=mean(floor) if floor else None,
         air=mean(air) if air else None,
@@ -110,3 +138,143 @@ def forecast_check(db, now, hours=24):
         predicted=sum(x for x, _ in estimates),
         observed=sum(y for _, y in estimates),
     )
+
+
+def cohort(target, outside, external):
+    return (target, int(outside // 5) * 5, external)
+
+
+def audit(pairs, ledger, start, end, samples=()):
+    """Replay the usual target only over uninterrupted, acknowledged runs.
+
+    Keep errors from prior fixed-target quarters in the same conditions.
+    Never net positive and negative errors to shrink the allowance.
+    """
+    measured = {s.ts: s for s in samples}
+    refs = defaultdict(list)
+    totals_by_condition = defaultdict(float)
+    result = dict(
+        minutes=0,
+        advisory=0,
+        unverified=0,
+        missing=0,
+        advisory_delta=0.0,
+        actual=None,
+        static=None,
+        vs_static=None,
+        evidence="Insufficient evidence",
+    )
+    prior = fixed = None
+    actual = static = allowance = 0.0
+    adjusted = incomplete = uncertain = False
+    comparable = True
+    count = 0
+    for t, r in pairs:
+        info = r.get("issued")
+        within = start <= t and t + STEP <= end
+        if within:
+            count += 1
+        if not info or not t <= info["at"] <= t + 25:
+            if within:
+                result["unverified"] += 15
+            continue
+        base = r["base"]
+        k = cohort(base, r["outside"], info["external"])
+        blocks = [ledger.get(t + i) for i in (0, 300, 600)]
+        valid = all(
+            b
+            and b.get("acknowledged") is not None
+            and b.get("cost") is not None
+            and b.get("price") == r["price"]
+            for b in blocks
+        )
+        same = valid and all(abs(b["acknowledged"] - base) < 0.05 for b in blocks)
+        model = Model(**r["model"])
+        initial = State(*r["initial"])
+        if (
+            within
+            and not info["control"]
+            and info["status"] not in ("learning", "advisory", "tariff")
+        ):
+            result["unverified"] += 15
+        elif within and not info["control"]:
+            result["advisory"] += 15
+            result["advisory_delta"] += r["static"] - r["plan"]
+        matched = (
+            valid
+            and info["control"]
+            and all(
+                b["supervised"]
+                and b.get("requested") == r["target"]
+                and abs(b["acknowledged"] - r["target"]) < 0.05
+                for b in blocks
+            )
+        )
+        if within and info["control"] and not matched:
+            result["unverified"] += 15
+        if matched and within:
+            if prior != (t - STEP, base):
+                if not comparable:
+                    incomplete = True
+                state = initial
+            prior = t, base
+            if abs(r["target"] - base) >= 0.05:
+                adjusted = True
+            static += model.effort(state, base, r["outside"]) * model.kw * r["price"] / 400
+            state = model.advance(state, base, r["outside"], r["sun"])
+            observed = measured.get(t + STEP)
+            comparable = bool(
+                same
+                and observed
+                and abs(state.probe - observed.probe) <= 0.15
+                and (
+                    state.air is None
+                    or (observed.air is not None and abs(state.air - observed.air) <= 0.15)
+                )
+            )
+            actual += sum(b["cost"] for b in blocks)
+            result["minutes"] += 15
+            if len(refs[k]) < 16 or k[2] == "Unavailable":
+                uncertain = True
+            else:
+                allowance += totals_by_condition[k] / len(refs[k]) * abs(r["price"]) / 100
+        if same:
+            # One hour of unchanged operation before accepting reference samples.
+            if fixed != (t - STEP, base):
+                since = t
+            fixed = t, base
+            if t - since >= 3600:
+                err = model.effort(initial, base, r["outside"]) * model.kw / 4 - sum(
+                    b["energy"] for b in blocks
+                )
+                refs[k].append((err, err * r["price"] / 100))
+                totals_by_condition[k] += abs(err)
+    result["missing"] = max(0, (end // STEP - ((start + STEP - 1) // STEP) - count) * 15)
+    result["reference"] = [
+        dict(
+            target=k[0],
+            outside=k[1],
+            external=k[2],
+            quarters=len(v),
+            bias=sum(x for x, _ in v),
+            cost_bias=sum(y for _, y in v),
+            mae=mean(abs(x) for x, _ in v),
+        )
+        for k, v in sorted(refs.items())
+    ]
+    if not result["advisory"]:
+        result["advisory_delta"] = None
+    if result["minutes"]:
+        result.update(actual=actual, static=static, uncertainty=None if uncertain else allowance)
+        if (
+            adjusted
+            and comparable
+            and not incomplete
+            and not uncertain
+            and abs(static - actual) > allowance
+        ):
+            result.update(
+                vs_static=static - actual,
+                evidence="Estimated saving" if static > actual else "Estimated excess",
+            )
+    return result

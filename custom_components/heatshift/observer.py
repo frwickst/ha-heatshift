@@ -85,7 +85,10 @@ def recorder(hass, ids, start, end):
 
     return dict(
         climates=samples("climate", action),
-        targets=samples("climate", lambda s: number(s.attributes.get("temperature"))),
+        targets=samples(
+            "climate",
+            lambda s: number(s.attributes.get("temperature")) if s.state == "heat" else None,
+        ),
         settings=samples("fixed_load_demand", power),
         powers=samples("power", power),
         phase=samples("meter", power),
@@ -125,6 +128,11 @@ def aggregate(db, end, tz, ids, nominal, controls, raw, begin, cfg, source, clea
             b["energy"] *= b["watts"] / nominal
             if b["cost"] is not None:
                 b["cost"] *= b["watts"] / nominal
+    if cfg.get("kind") == "room":
+        # A room thermostat may be modulating. Only count future blocks after
+        # independent, paired power steps on the configured circuit.
+        validated = relay.estimate([(t, w) for t, w in cycles if t + 22 <= end - 300], nominal)
+        blocks = {t: b for t, b in blocks.items() if validated["watts"] and t == end - 300}
     db.save_relay(blocks)
     ledger = db.relay_ledger(end - 14 * 86400, end)
     midnight = datetime.fromtimestamp(end, tz).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -160,7 +168,9 @@ def aggregate(db, end, tz, ids, nominal, controls, raw, begin, cfg, source, clea
         counter_hours=(end - begin) / 3600,
         counter_estimate=window.get("energy") if window["minutes"] * 60 == end - begin else None,
         through=end,
-        comparison=relay.compare(comparison.recorded(db, today, end), ledger),
+        comparison=comparison.audit(
+            comparison.recorded(db, end - 14 * 86400, end), ledger, today, end, rows
+        ),
         response=relay.response(ledger, training, cfg["low"])
         if training and training[-1].ts == end
         else {},
@@ -193,7 +203,11 @@ class Observer:
 
     def start(self):
         z = self.z
-        if z.cfg["kind"] != "floor" or z.cfg.get("meter") or self.remove:
+        if (
+            (z.cfg["kind"] != "floor" and not (z.cfg["kind"] == "room" and z.cfg.get("rated_w")))
+            or z.cfg.get("meter")
+            or self.remove
+        ):
             return
         try:
             self.ids = companions(z.hass, z.cfg["thermostat"])
@@ -240,6 +254,8 @@ class Observer:
         report = self.report
         if report and dt_util.utcnow().timestamp() - report["through"] > 600:
             report = {}
+        if z.cfg["kind"] == "room" and not report.get("calibration", {}).get("watts"):
+            active = None
         if active is False and z.climate and z.climate.state != "off":
             recent = report.get("recent")
             if not report.get("confirmed") or (not recent and z.data.get("demand_pct")):
@@ -337,7 +353,8 @@ class Observer:
         )
         for group in ("comparison", "response"):
             for name, v in live.get(group, {}).items():
-                values[f"relay_{name}"] = v
+                if not isinstance(v, (dict, list)):
+                    values[f"relay_{name}"] = v
         for period, row in live.get("periods", {}).items():
             for name, v in row.items():
                 values[f"relay_{name}_{period}"] = v

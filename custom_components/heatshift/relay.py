@@ -123,11 +123,18 @@ def blocks(events, start, end, samples, watts, controls, targets, stale=10800):
             and actual is not None
             and abs(actual - target) < 0.05
             and not any(
-                ts + 25 <= t < stop and (value is None or abs(value - target) > 0.05)
+                ts + 25 <= t < stop and (value is None or abs(value - target) >= 0.05)
                 for t, value in targets
             )
         )
+        stable = actual is not None and not any(
+            ts + 25 <= t < stop and (value is None or abs(value - actual) >= 0.05)
+            for t, value in targets
+        )
         result[ts] = dict(
+            acknowledged=actual if stable else None,
+            requested=target,
+            price=sample.price,
             seconds=seconds,
             runs=runs,
             watts=watts,

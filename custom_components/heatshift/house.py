@@ -125,6 +125,7 @@ class House:
         self.prediction_store = Store(hass, 1, f"{DOMAIN}.household_predictions")
         self.prediction_lock = asyncio.Lock()
         self.predictions = None
+        self.appliances = []
         self.lock = asyncio.Lock()
         self.values = None
         self.defaults = PREFERENCES.copy()
@@ -138,6 +139,7 @@ class House:
                 return
             saved = await self.store.async_load()
             if saved is not None:
+                self.appliances = saved.get("appliances", [])
                 self.values = saved.get("sources", saved)
                 self.defaults = {**PREFERENCES, **saved.get("defaults", {})}
                 return
@@ -193,6 +195,8 @@ class House:
                     "Disarm all zones and wait for restoration before changing sources."
                 )
             if key == "load":
+                if any(x["meter"] == entity_id for x in self.appliances):
+                    raise ValueError("Choose a household meter separate from scheduled loads.")
                 if entity_id and any(settings(e).get("meter") == entity_id for e in entries):
                     raise ValueError("A dedicated circuit meter cannot measure household power.")
                 if not entity_id and any(settings(e).get("load_limit") for e in entries):
@@ -233,7 +237,9 @@ class House:
     async def _commit(self, active, sources, defaults):
         self.updating = True
         try:
-            await self.store.async_save({"sources": sources, "defaults": defaults})
+            await self.store.async_save(
+                {"sources": sources, "defaults": defaults, "appliances": self.appliances}
+            )
             self.values = sources
             self.defaults = defaults
             failures = []

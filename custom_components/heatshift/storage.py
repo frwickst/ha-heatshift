@@ -81,7 +81,7 @@ class Journal:
             )
             if decision is not None:
                 db.execute(
-                    "INSERT OR REPLACE INTO decisions VALUES (?,?)",
+                    "INSERT OR IGNORE INTO decisions VALUES (?,?)",
                     (now, json.dumps(decision, allow_nan=False)),
                 )
             if forecast is not None:
