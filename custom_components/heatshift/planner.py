@@ -267,6 +267,7 @@ def plan(
     varying = spread >= p.spread and mode not in ("manual", "learning")
     # Keep one representative for each temperature, trend, target and hold bucket.
     beam = [(0.0, initial, previous if previous is not None else p.base, hold, ())]
+    locked = 0
     for i, slot in enumerate(slots):
         nxt = {}
         base = bases[i]
@@ -315,6 +316,10 @@ def plan(
                             and not (p.no_late_boost and slot.hour == 23)
                         )
                     ]
+            # Only the initial forced decisions are committed. A hold or safety
+            # override must never waive recovery checks for the rest of the day.
+            if i == locked and len(allowed) == 1 and (left or cold or hot or slot.guarded):
+                locked += 1
             for action in allowed:
                 state = m.advance(s, action, slot.outside, slot.sun)
                 penalty = discomfort(state, p)
@@ -356,35 +361,45 @@ def plan(
     path = ranked[0][4]
     states, u, cost = simulate(m, initial, slots, path)
 
+    # Compare discretionary changes against returning to normal as soon as
+    # allowed. Keep the unmodified baseline for reporting and billing estimates.
+    fallback = path[:locked] + bases[locked:]
+    reference, ref_u, ref_cost = (
+        simulate(m, initial, slots, fallback)
+        if fallback != bases
+        else (baseline, base_u, base_cost)
+    )
+
     def rejected(prediction, cents):
         worse = any(
             discomfort(a, p) > discomfort(b, p) + 0.01
-            for a, b in zip(prediction, baseline, strict=True)
+            for a, b in zip(prediction, reference, strict=True)
         )
-        cold_end = prediction[-1].probe < baseline[-1].probe - 0.15 or (
-            baseline[-1].air is not None and prediction[-1].air < baseline[-1].air - 0.1
+        cold_end = prediction[-1].probe < reference[-1].probe - 0.15 or (
+            reference[-1].air is not None and prediction[-1].air < reference[-1].air - 0.1
         )
-        return (cents - base_cost) * (m.kw or 1) >= -0.02 or worse or cold_end
+        return (cents - ref_cost) * (m.kw or 1) >= -0.02 or worse or cold_end
 
     if (
-        not slots[0].guarded
-        and not hold
-        and not discomfort(initial, p)
+        locked < len(slots)
         and rejected(states, cost)
-        and sum(discomfort(s, p) for s in states) + 0.05 >= sum(discomfort(s, p) for s in baseline)
+        and sum(discomfort(s, p) for s in states) + 0.05 >= sum(discomfort(s, p) for s in reference)
     ):
-        path, states, u, cost = bases, baseline, base_u, base_cost
+        path, states, u, cost = fallback, reference, ref_u, ref_cost
         # Search shorter price windows if a cheap but unrecovered finish
         # crowded out paths that pay back the heat before the horizon ends.
         if varying and m.kw and not any(x.guarded for x in slots):
             best = 0.0
-            for candidate in recovery_paths(ranked, slots, bases, p, mode):
+            for candidate in recovery_paths(ranked, slots, bases, p, mode, locked):
                 prediction, effort, cents = simulate(m, initial, slots, candidate)
                 if rejected(prediction, cents):
                     continue
-                moves = sum(abs(a - b) for a, b in zip((p.base,) + candidate, candidate))
-                gain = strength * (base_cost - cents) * m.kw - 0.055 * moves
-                gain -= 0.014 * sum((a - b) ** 2 for a, b in zip(candidate, bases, strict=True))
+                # The mandatory portion costs the same for every alternative.
+                tail = candidate[locked:]
+                start = candidate[locked - 1] if locked else p.base
+                moves = sum(abs(a - b) for a, b in zip((start,) + tail, tail))
+                gain = strength * (ref_cost - cents) * m.kw - 0.055 * moves
+                gain -= 0.014 * sum((a - b) ** 2 for a, b in zip(tail, bases[locked:], strict=True))
                 if gain > best:
                     best = gain
                     path, states, u, cost = candidate, prediction, effort, cents
@@ -422,12 +437,14 @@ def plan(
     return Decision(target, reason, path, states, u, base_u, cost, base_cost, coast)
 
 
-def recovery_paths(ranked, slots, bases, p, mode):
+def recovery_paths(ranked, slots, bases, p, mode, locked):
     """Retry finalists, then a short reduction through a peak with optional preheat."""
     for node in ranked[1:]:
         yield node[4]
     if mode == "away" or any(b != p.base for b in bases):
         return
+    prefix = ranked[0][4][:locked]
+    slots, bases = slots[locked:], bases[locked:]
     n = len(slots)
     rates = [x.price for x in slots]
     average = sum(rates) / n
@@ -436,6 +453,8 @@ def recovery_paths(ranked, slots, bases, p, mode):
     # Reserve at least an hour of normal operation after the reduction.
     # Check every legal start, then simulate the best windows at each length.
     def free(i, j):
+        if prefix and prefix[-1] != p.base and 0 < i < minimum:
+            return False
         return all(not (x.external or x.drying or x.away or x.setback) for x in slots[i:j])
 
     for length in sorted({minimum, max(minimum, 8), max(minimum, 16), max(minimum, 24)}):
@@ -454,7 +473,7 @@ def recovery_paths(ranked, slots, bases, p, mode):
         end = start + length
         for low in (x for x in p.targets(p.base) if x < p.base):
             path = bases[:start] + (low,) * length + bases[end:]
-            yield path
+            yield prefix + path
             for duration in sorted({minimum, max(minimum, 8)}):
                 possible = []
                 for i in range(max(0, start - duration - 48), start - duration + 1):
@@ -469,4 +488,4 @@ def recovery_paths(ranked, slots, bases, p, mode):
                 if possible:
                     _, i = min(possible)
                     for high in (x for x in p.targets(p.base) if x > p.base):
-                        yield path[:i] + (high,) * duration + path[i + duration :]
+                        yield prefix + path[:i] + (high,) * duration + path[i + duration :]

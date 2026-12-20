@@ -132,11 +132,11 @@ def test_native_datetime_quotes():
     assert prices({"raw_today": rows}, "c/kWh") == {NOW: 4.0}
 
 
-def test_recover_peak_without_end_debt():
-    from custom_components.heatshift.planner import simulate
+@pytest.fixture
+def floor_model():
     from custom_components.heatshift.thermal import Model
 
-    model = Model(
+    return Model(
         (0.009, 0.125, 0.073, 0.4, 0.007, 0),
         (0.001, 0.027, 0.031, 0, 0),
         (0.115, 0.177, 0.09, 0),
@@ -145,6 +145,45 @@ def test_recover_peak_without_end_debt():
         scale=2.5,
         kw=2,
     )
+
+
+@pytest.mark.parametrize("hold", [1, 2, 3])
+def test_short_hold_does_not_exempt_tomorrow_from_recovery(floor_model, hold):
+    from custom_components.heatshift.planner import simulate
+
+    policy = Policy(23, 24, 25.5, air_low=19, air_high=24, kind="floor")
+    initial = State(24, 22.1)
+    prices = (
+        [15, 14, 12, 11] * 4 + [13, 12, 11, 10] * 8 + [14, 13, 12, 11] * 12 + [12, 11, 10, 9] * 4
+    )
+    series = [replace(x, outside=4) for x in slots(prices, 20)]
+    d = plan(floor_model, initial, series, policy, previous=23.5, hold=hold)
+    usual, _, cost = simulate(floor_model, initial, series, [24] * len(series))
+    assert d.path[:hold] == (23.5,) * hold
+    assert d.baseline_cost == pytest.approx(cost)
+    assert d.states[-1].probe >= usual[-1].probe - 0.15
+    assert d.states[-1].air >= usual[-1].air - 0.1
+    assert 24 in d.path[-96:]
+
+
+def test_recovery_keeps_forced_targets_and_protections(floor_model):
+    p = Policy(23, 24, 25.5, kind="floor")
+    series = slots([15] * 8 + [5] * 16)
+    state = State(24, None)
+    short = plan(floor_model, state, series[:2], p, previous=23.5, hold=3)
+    assert short.path == (23.5, 23.5)
+    guarded = [replace(series[0], guarded=True), *series[1:]]
+    assert plan(floor_model, state, guarded, p, previous=25, hold=2).target == p.low
+    cold = plan(floor_model, State(22.5, None), guarded, p, previous=23, hold=2)
+    assert cold.target == p.high
+    drying = [replace(series[0], drying=True, external=True), *series[1:]]
+    assert plan(floor_model, state, drying, p, previous=23, hold=2).target == p.base
+
+
+def test_recover_peak_without_end_debt(floor_model):
+    from custom_components.heatshift.planner import simulate
+
+    model = floor_model
     s = State(24.1, 21.94)
     policy = Policy(23, 24, 25.5, air_low=19, air_high=24, kind="floor")
     series = [
