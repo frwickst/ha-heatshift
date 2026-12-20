@@ -234,10 +234,12 @@ def audit(pairs, ledger, start, end, samples=()):
             )
             actual += sum(b["cost"] for b in blocks)
             result["minutes"] += 15
-            if len(refs[k]) < 16 or k[2] == "Unavailable":
+            # Looking up a new condition must not create an empty reference group.
+            n_refs = len(refs.get(k, ()))
+            if n_refs < 16 or k[2] == "Unavailable":
                 uncertain = True
             else:
-                allowance += totals_by_condition[k] / len(refs[k]) * abs(r["price"]) / 100
+                allowance += totals_by_condition[k] / n_refs * abs(r["price"]) / 100
         if same:
             # One hour of unchanged operation before accepting reference samples.
             if fixed != (t - STEP, base):

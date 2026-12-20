@@ -52,6 +52,25 @@ def measured(tmp_path, offset=0):
     return recorded(db, first, stop), ledger, first, stop, samples
 
 
+@pytest.mark.parametrize("with_history", [False, True])
+def test_control_without_matching_reference_keeps_actual_cost(tmp_path, with_history):
+    pairs, ledger, start, stop, samples = measured(tmp_path)
+    if with_history:
+        # A new weather band has no reference quarters of its own.
+        for _, row in pairs[-3:]:
+            row["outside"] = -22
+    else:
+        pairs = pairs[-3:]
+        start = pairs[0][0]
+    result = audit(pairs, ledger, start, stop, samples)
+    assert result["minutes"] == 45
+    assert result["actual"] == pytest.approx(0.03)
+    assert result["uncertainty"] is None
+    assert result["vs_static"] is None
+    assert result["evidence"] == "Insufficient evidence"
+    assert [r["quarters"] for r in result["reference"]] == ([16] if with_history else [])
+
+
 def test_priced_matches_and_recovery_across_midnight(tmp_path):
     pairs, ledger, start, stop, samples = measured(tmp_path)
     a = audit(pairs, ledger, start, stop, samples)
