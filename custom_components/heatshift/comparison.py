@@ -144,6 +144,33 @@ def cohort(target, outside, external):
     return (target, int(outside // 5) * 5, external)
 
 
+def priced_blocks(t, row, ledger):
+    """Three complete, priced blocks on the same tariff, or no comparison."""
+    blocks = [ledger.get(t + i) for i in (0, 300, 600)]
+    if not all(
+        b
+        and b.get("acknowledged") is not None
+        and b.get("cost") is not None
+        and b.get("price") == row["price"]
+        for b in blocks
+    ):
+        return []
+    return blocks
+
+
+def controlled(row, blocks):
+    return bool(
+        blocks
+        and row["issued"]["control"]
+        and all(
+            b.get("supervised")
+            and b.get("requested") == row["target"]
+            and abs(b["acknowledged"] - row["target"]) < 0.05
+            for b in blocks
+        )
+    )
+
+
 def audit(pairs, ledger, start, end, samples=()):
     """Replay the usual target only over uninterrupted, acknowledged runs.
 
@@ -180,14 +207,8 @@ def audit(pairs, ledger, start, end, samples=()):
             continue
         base = r["base"]
         k = cohort(base, r["outside"], info["external"])
-        blocks = [ledger.get(t + i) for i in (0, 300, 600)]
-        valid = all(
-            b
-            and b.get("acknowledged") is not None
-            and b.get("cost") is not None
-            and b.get("price") == r["price"]
-            for b in blocks
-        )
+        blocks = priced_blocks(t, r, ledger)
+        valid = bool(blocks)
         same = valid and all(abs(b["acknowledged"] - base) < 0.05 for b in blocks)
         model = Model(**r["model"])
         initial = State(*r["initial"])
@@ -200,16 +221,7 @@ def audit(pairs, ledger, start, end, samples=()):
         elif within and not info["control"]:
             result["advisory"] += 15
             result["advisory_delta"] += r["static"] - r["plan"]
-        matched = (
-            valid
-            and info["control"]
-            and all(
-                b["supervised"]
-                and b.get("requested") == r["target"]
-                and abs(b["acknowledged"] - r["target"]) < 0.05
-                for b in blocks
-            )
-        )
+        matched = controlled(r, blocks)
         if within and info["control"] and not matched:
             result["unverified"] += 15
         if matched and within:

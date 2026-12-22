@@ -12,7 +12,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
-from . import comparison, evidence, external, learning, presence, recovery, tariff
+from . import accounting, comparison, evidence, external, learning, presence, recovery, tariff
 from .calibration import from_recorder
 from .coast import assess
 from .const import DEFAULTS, DOMAIN, SOURCES
@@ -1096,6 +1096,18 @@ class Zone(DataUpdateCoordinator):
                 data.update(
                     {k: self.data.get(k) for k in ("shadow", "shadow_net", "shadow_target")}
                 )
+        remaining, tomorrow = accounting.upcoming(
+            ts,
+            self.tz,
+            data,
+            self.master.enabled and self.armed and not self.guide and not self.resuming,
+        )
+        for key, period in (
+            ("remaining_saving_today", remaining),
+            ("planned_saving_tomorrow", tomorrow),
+        ):
+            if period["minutes"] and period["minutes"] == period["expected"]:
+                data[key] = period["difference"]
         if start != self.last_slot or force:
             await self.work(
                 self.db.append,

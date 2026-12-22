@@ -63,6 +63,7 @@ async def async_remove_entry(hass, entry):
             await shared.store.async_remove()
             shared.appliances = []
             shared.presence = presence.automatic()
+            shared.mode_defaults = presence.MODE_DEFAULTS.copy()
             shared.values = None
         async with shared.prediction_lock:
             await shared.prediction_store.async_remove()

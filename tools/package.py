@@ -25,6 +25,7 @@ RUNTIME = [
     "cooling.py",
     "coast.py",
     "comparison.py",
+    "accounting.py",
     "evidence.py",
     "recovery.py",
     "pause.py",

@@ -104,6 +104,7 @@ class Slot:
     external: bool = False
     drying: bool = False
     returning: bool = False
+    away_drop: float | None = None
 
 
 def epoch(text):
@@ -225,9 +226,12 @@ def base_for(p, slot, mode):
     if slot.drying:
         return p.base
     if mode == "away" or slot.away or slot.setback:
+        drop = slot.setback
+        if mode == "away" or slot.away:
+            drop = p.away_drop if mode == "away" or slot.away_drop is None else slot.away_drop
         n = min(
             math.floor((p.base - p.low) / p.step + 1e-6),
-            round((p.away_drop if mode == "away" or slot.away else slot.setback) / p.step),
+            round(drop / p.step),
         )
         return round(p.base - n * p.step, 3)
     return p.base

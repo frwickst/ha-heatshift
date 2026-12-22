@@ -8,6 +8,41 @@ from .planner import base_for, discomfort, simulate
 from .planner import plan as optimize
 from .thermal import STEP, number
 
+DURATIONS = (0, 2, 4, 8, 24)
+REDUCTIONS = tuple(n / 2 for n in range(21))
+MODE_DEFAULTS = dict(
+    home_hours=0,
+    home_night=True,
+    away_hours=0,
+    away_drop=None,
+    vacation_drop=None,
+    lead=2,
+    smart=False,
+)
+
+
+def validate_modes(values):
+    """Only defaults for future activations. None preserves the individual room setting."""
+    if set(values) != set(MODE_DEFAULTS):
+        raise ValueError("Check all household mode settings.")
+    for key in ("home_hours", "away_hours"):
+        if type(values[key]) is not int or values[key] not in DURATIONS:
+            raise ValueError("Choose a valid duration.")
+    for key in ("away_drop", "vacation_drop"):
+        v = values[key]
+        if v is not None and (type(v) not in (int, float) or v not in REDUCTIONS):
+            raise ValueError("Choose a reduction from 0 to 10°C in half-degree steps.")
+    if type(values["home_night"]) is not bool:
+        raise ValueError("Choose whether to use the night schedule.")
+    validate_return(values["lead"], values["smart"])
+
+
+def validate_return(lead, smart):
+    if type(lead) is not int or not 0 <= lead <= 24:
+        raise ValueError("Choose a return lead time from 0 to 24 hours.")
+    if type(smart) is not bool or smart and not lead:
+        raise ValueError("Smart return needs at least one hour.")
+
 
 def automatic(follow=False, delay=30):
     return dict(mode="auto", follow=follow, delay=delay, start=None, end=None, lead=0)
@@ -37,7 +72,8 @@ def local_stamp(value, tz):
     return stamp
 
 
-def configure(request, now, tz):
+def configure(request, now, tz, defaults=None):
+    defaults = MODE_DEFAULTS if defaults is None else defaults
     mode = request.get("mode")
     follow = request.get("follow")
     if mode not in ("auto", "home", "away", "vacation") or type(follow) is not bool:
@@ -47,9 +83,14 @@ def configure(request, now, tz):
         raise ValueError("Choose a valid absence delay.")
     plan = automatic(follow, delay)
     plan["mode"] = mode
+    # Freeze options with the explicit action. Editing a preset never edits a live trip.
+    if mode == "home":
+        plan["home_night"] = defaults["home_night"]
+    if mode in ("away", "vacation"):
+        plan["reduction"] = defaults[mode + "_drop"]
     if mode in ("home", "away"):
-        hours = request.get("hours", 0)
-        if type(hours) is not int or hours not in (0, 2, 4, 8, 24):
+        hours = request.get("hours", defaults[mode + "_hours"])
+        if type(hours) is not int or hours not in DURATIONS:
             raise ValueError("Choose a valid duration.")
         if hours:
             plan["end"] = (now // STEP + 1) * STEP + hours * 3600
@@ -58,14 +99,11 @@ def configure(request, now, tz):
             local_stamp(request.get("start"), tz) if request.get("start") else now // STEP * STEP
         )
         end = local_stamp(request.get("end"), tz)
-        lead = request.get("lead")
-        if type(lead) is not int or not 0 <= lead <= 24:
-            raise ValueError("Choose a return lead time from 0 to 24 hours.")
+        lead = request.get("lead", defaults["lead"])
+        smart = request.get("smart", defaults["smart"])
+        validate_return(lead, smart)
         if end - lead * 3600 <= max(start, now):
             raise ValueError("Allow time for the absence before return heating starts.")
-        smart = request.get("smart", False)
-        if type(smart) is not bool or smart and not lead:
-            raise ValueError("Smart return needs at least one hour.")
         plan.update(start=start, end=end, lead=lead, smart=smart)
     return plan
 
@@ -111,7 +149,13 @@ def apply(slots, context, zone_source=False):
                 away = False
         else:
             away = mode in ("away", "vacation")
-        result.append(replace(slot, away=away) if away != slot.away else slot)
+        # A smart return may convert part of the window back to Vacation.
+        # Keep its reduction on those slots, applied only while actually away.
+        reduction = plan.get("reduction") if mode in ("away", "vacation", "return") else None
+        night = mode != "home" or plan.get("home_night", True)
+        result.append(
+            replace(slot, away=away, away_drop=reduction, setback=slot.setback if night else 0)
+        )
     return result
 
 

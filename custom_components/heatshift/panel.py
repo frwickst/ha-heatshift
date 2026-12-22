@@ -1,5 +1,7 @@
 """Local admin view. No thermostat service calls or remote assets."""
 
+import logging
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import voluptuous as vol
@@ -9,7 +11,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from . import external, presence, relay
+from . import accounting, external, presence, relay
 from .comparison import audit, forecast_check, recorded, totals
 from .const import DOMAIN
 from .dashboard import dashboard
@@ -19,6 +21,84 @@ from .inputs import policy, supports
 from .planner import Policy, Slot, base_for
 from .runtime import master
 from .thermal import number
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def savings_forecast(now, tz, enabled, room):
+    remaining, tomorrow = accounting.upcoming(
+        now,
+        tz,
+        room["data"],
+        enabled and room["armed"] and not room["guided"] and not room["resuming"],
+    )
+    return dict(remaining=remaining, tomorrow=tomorrow)
+
+
+async def savings_summary(active, result, tz):
+    now = result["now"]
+    periods = accounting.dates(now, tz, 1)
+    for z, room in zip(active, result["zones"], strict=True):
+        (today,) = await z.work(accounting.page, z.db, periods)
+        room["savings"] = dict(today=today, **savings_forecast(now, tz, result["enabled"], room))
+    result["savings"] = {
+        key: accounting.combine(room["savings"][key] for room in result["zones"])
+        for key in ("today", "remaining", "tomorrow")
+    }
+
+
+@ws.websocket_command(
+    {
+        "type": DOMAIN + "/savings",
+        vol.Optional("zone"): str,
+        vol.Optional("days", default=7): vol.In([7, 30]),
+        vol.Optional("until"): str,
+    }
+)
+@ws.require_admin
+@ws.async_response
+async def savings_history(hass, connection, msg):
+    """Fetch one date page without rebuilding temperature and whole-house charts."""
+    active = zones(hass)
+    if "zone" in msg:
+        active = [z for z in active if z.entry.entry_id == msg["zone"]]
+    if not active:
+        connection.send_error(msg["id"], "not_found", "Room unavailable. Refresh and retry.")
+        return
+    tz = ZoneInfo(hass.config.time_zone)
+    now = int(dt_util.utcnow().timestamp())
+    count = msg.get("days", 7)
+    today = datetime.fromtimestamp(now, tz).date()
+    try:
+        periods = accounting.dates(now, tz, count, msg.get("until"))
+    except ValueError:
+        connection.send_error(msg["id"], "invalid_date", "Choose a date in the last 400 days.")
+        return
+    try:
+        rooms = [await z.work(accounting.page, z.db, periods) for z in active]
+    except Exception:
+        _LOGGER.exception("Could not read savings history")
+        connection.send_error(msg["id"], "history_error", "Savings history unavailable.")
+        return
+    first = date.fromisoformat(periods[0][0])
+    last = date.fromisoformat(periods[-1][0])
+    result = dict(
+        days=[
+            dict(date=label, **accounting.combine(room[i] for room in rooms))
+            for i, (label, _, _) in enumerate(periods)
+        ],
+        earlier=(first - timedelta(days=1)).isoformat() if (today - first).days < 399 else None,
+        later=min(today, last + timedelta(days=count)).isoformat() if last < today else None,
+        today=today.isoformat(),
+        rooms=len(active),
+    )
+    if last == today:
+        forecasts = [savings_forecast(now, tz, master(hass).enabled, detail(z)) for z in active]
+        result["forecast"] = {
+            key: accounting.combine(item[key] for item in forecasts)
+            for key in ("remaining", "tomorrow")
+        }
+    connection.send_result(msg["id"], result)
 
 
 def history(rows, start, end, source, p, ledger=None):
@@ -75,6 +155,12 @@ def detail(z):
     p = policy(z.cfg, z.climate) if z.climate else None
     return dict(
         away_target=base_for(p, Slot(0, 0, 0, 0, away=True), "balanced") if p else None,
+        reduction_targets=[
+            base_for(p, Slot(0, 0, 0, 0, away=True, away_drop=drop), "balanced")
+            for drop in presence.REDUCTIONS
+        ]
+        if p
+        else [],
         id=z.entry.entry_id,
         name=z.cfg["name"],
         kind=z.cfg["kind"],
@@ -127,6 +213,7 @@ async def overview(hass, connection, msg):
     shared = house(hass)
     if shared.values is not None:
         result["household"] = presence.household(hass, shared.presence, now)
+        result["mode_defaults"] = shared.mode_defaults
         result["sources"] = shared.values
         result["appliances"] = shared.appliances
         result["defaults"] = shared.defaults
@@ -172,6 +259,12 @@ async def overview(hass, connection, msg):
                 if t in paused and t < now
             )
         result["selected"] = z.entry.entry_id
+        try:
+            await savings_summary(active, result, ZoneInfo(hass.config.time_zone))
+        except Exception:
+            _LOGGER.exception("Daily comparison unavailable")
+            for room in result["zones"]:
+                room.pop("savings", None)
     connection.send_result(msg["id"], result)
 
 
@@ -373,21 +466,41 @@ async def set_appliances(hass, connection, msg):
         except ValueError as exc:
             connection.send_error(msg["id"], "invalid_settings", str(exc))
             return
-        await shared.store.async_save(
-            dict(
-                sources=shared.values,
-                defaults=shared.defaults,
-                appliances=msg["items"],
-                presence=shared.presence,
-            )
-        )
+        await shared.save(appliances=msg["items"])
         shared.appliances = msg["items"]
     connection.send_result(msg["id"], True)
 
 
 @ws.websocket_command(
     {
+        "type": DOMAIN + "/mode_defaults",
+        vol.Required("previous"): dict,
+        vol.Required("settings"): dict,
+    }
+)
+@ws.require_admin
+@ws.async_response
+async def set_mode_defaults(hass, connection, msg):
+    shared = house(hass)
+    async with shared.lock:
+        if shared.values is None or msg["previous"] != shared.mode_defaults:
+            connection.send_error(msg["id"], "stale", "Mode defaults changed. Refresh and retry.")
+            return
+        values = msg["settings"]
+        try:
+            presence.validate_modes(values)
+        except ValueError as exc:
+            connection.send_error(msg["id"], "invalid_settings", str(exc))
+            return
+        await shared.save(mode_defaults=values)
+        shared.mode_defaults = values.copy()
+    connection.send_result(msg["id"], True)
+
+
+@ws.websocket_command(
+    {
         "type": DOMAIN + "/presence",
+        vol.Optional("mode_defaults"): dict,
         vol.Required("previous"): dict,
         vol.Required("settings"): dict,
     }
@@ -401,19 +514,19 @@ async def set_presence(hass, connection, msg):
         if shared.values is None or msg["previous"] != presence.current(shared.presence, now):
             connection.send_error(msg["id"], "stale", "Household mode changed. Refresh and retry.")
             return
+        if msg.get("mode_defaults", presence.MODE_DEFAULTS) != shared.mode_defaults:
+            connection.send_error(
+                msg["id"], "stale", "Mode defaults changed. Refresh and review the new targets."
+            )
+            return
         try:
-            plan = presence.configure(msg["settings"], now, ZoneInfo(hass.config.time_zone))
+            plan = presence.configure(
+                msg["settings"], now, ZoneInfo(hass.config.time_zone), shared.mode_defaults
+            )
         except ValueError as exc:
             connection.send_error(msg["id"], "invalid_settings", str(exc))
             return
-        await shared.store.async_save(
-            dict(
-                sources=shared.values,
-                defaults=shared.defaults,
-                appliances=shared.appliances,
-                presence=plan,
-            )
-        )
+        await shared.save(presence=plan)
         shared.presence = plan
     connection.send_result(msg["id"], True)
 
@@ -421,12 +534,14 @@ async def set_presence(hass, connection, msg):
 async def setup_panel(hass):
     for handler in (
         overview,
+        savings_history,
         tune,
         set_master,
         set_source,
         set_defaults,
         guided_learning,
         set_appliances,
+        set_mode_defaults,
         set_presence,
     ):
         ws.async_register_command(hass, handler)
@@ -436,6 +551,6 @@ async def setup_panel(hass):
         "heatshift-panel",
         sidebar_title="HeatShift",
         sidebar_icon="mdi:heating-coil",
-        module_url="/heatshift-assets/heating-panel.js?v=1.18.0",
+        module_url="/heatshift-assets/heating-panel.js?v=1.19.0",
         require_admin=True,
     )

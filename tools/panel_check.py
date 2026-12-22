@@ -102,6 +102,20 @@ def run(folder):
             """r=>{
           r.sources={load:null,weather:"weather.home",price:"sensor.price"}
           const states={}
+          r.mode_defaults={home_hours:0,home_night:true,away_hours:0,away_drop:null,vacation_drop:null,lead:2,smart:false}
+          const amount=(x,n=1,m=630,e=660)=>({difference:x,minutes:m,expected:e,rooms:n,through:r.now-900,usual:x==null?null:1.04+x,plan:x==null?null:1.04,relay:x==null?null:1.09})
+          r.savings={today:amount(.142,2,1950,2040),remaining:amount(.075,2,600,600),tomorrow:amount(-.04,2,2880,2880)}
+          const data=[.09,.08,-.03,.12,.19,.05,.14]
+          for(const z of r.zones){
+            z.settings.low=z.settings.base-1
+            z.settings.away_drop=1
+            z.away_target=z.settings.base-1
+            z.reduction_targets=Array.from({length:21},(_,j)=>Math.max(z.settings.low,z.settings.base-.5*j))
+            z.savings=z.armed?r.savings:{today:amount(null,0,0,0),remaining:amount(null,0,0,0),tomorrow:amount(null,0,0,0)}
+          }
+          window.report=msg=>{window.bookQuery=msg;let t=Date.parse(msg.until||'2026-12-22'),str=i=>new Date(t-i*86400000).toISOString().slice(0,10)
+            return {today:'2026-12-22',forecast:r.savings,earlier:str(msg.days),later:msg.until?'2026-12-22':null,days:Array.from({length:msg.days},(_,i)=>({date:str(msg.days-i-1),...(msg.days===30&&[1,2,5,11].includes(i)?amount(null,0,0,0):amount(i===15?0:data[(i+35-msg.days)%7],msg.zone?1:2))}))}
+          }
           for(const [entity_id,attributes] of [
             ["climate.sauna",{friendly_name:"Sauna"}],["switch.stove",{friendly_name:"Stove"}],
             ["sensor.power",{unit_of_measurement:"W",friendly_name:"House meter"}],
@@ -109,6 +123,8 @@ def run(folder):
             ["sensor.price",{raw_today:[{}]}],["weather.home",{temperature_unit:"°C"}]
           ])states[entity_id]={entity_id,attributes}
           document.querySelector("heatshift-panel").hass={states,callWS:async msg=>{
+            if(msg.type==="heatshift/savings")return window.report(msg)
+            if(msg.type==="heatshift/mode_defaults"){r.mode_defaults=msg.settings;window.modes=msg;return true}
             if(msg.type==="heatshift/source"){
               window.edit=msg
               r.sources[msg.key]=msg.entity_id
@@ -128,13 +144,60 @@ def run(folder):
         page.set_viewport_size(dict(width=320, height=800))
         toggle = page.get_by_role("switch", name="Enable HeatShift")
         assert toggle.get_attribute("aria-checked") == "false"
-        page.locator("#plot svg").wait_for()
+        page.locator(".roomtile").first.wait_for()
+        assert page.locator(".roomtile").count() == len(fixture["zones"])
+        assert not page.locator("#zone,aside,#plot").count()
         assert not page.locator(".sources").count()
         assert page.locator(".home-day").count() == 2
         assert page.locator(".hour").count() >= 47
         tomorrow = page.locator(".home-day").last
         tomorrow.locator(".hour").first.click()
         assert "00:00" in tomorrow.locator(".inspect").inner_text()
+        page.locator("[data-action=book-open]").click()
+        assert page.locator(".day-bars button").count() == 7
+        assert "zone" not in page.evaluate("window.bookQuery")
+        assert page.locator(".bar-amount").count() == 7
+        selected = page.locator(".day-bars [aria-pressed=true]")
+        page.locator("#outlook summary").click()
+        assert "excluded from the history total" in page.locator("#outlook").inner_text()
+        selected.press("Home")
+        assert selected.get_attribute("data-action") == "book-2026-12-16"
+        assert not page.locator("#outlook").count()
+        page.locator("heatshift-panel").evaluate("panel=>panel.refresh()")
+        assert selected.get_attribute("data-action") == "book-2026-12-16"
+        assert selected.evaluate("el=>el===el.getRootNode().activeElement")
+        selected.press("End")
+        selected.press("ArrowLeft")
+        assert selected.get_attribute("data-action") == "book-2026-12-21"
+        page.locator("[data-action=book-30]").click()
+        assert page.locator(".day-bars button").count() == 30
+        assert page.locator(".day-bars small").evaluate_all(
+            "labels=>labels.length===6 && labels.every(el=>el.offsetHeight<22)"
+        )
+        page.locator("[data-action=book-2026-11-24]").click()
+        assert "Excluded from the total" in page.locator(".empty").inner_text()
+        page.locator("[data-action=book-2026-12-08]").click()
+        assert "€0.00" in page.locator(".figures").inner_text()
+        page.locator(".day-bars button:has(.loss)").first.click()
+        assert "Extra cost" in page.locator(".figures").inner_text()
+        page.locator("[data-action=book-earlier]").click()
+        assert page.evaluate("window.bookQuery.until") == "2026-11-22"
+        page.locator("[data-action=book-later]").click()
+        assert "until" not in page.evaluate("window.bookQuery")
+        page.locator("[data-action=book-back]").click()
+        page.locator(".roomtile").first.click()
+        page.locator("#plot svg").wait_for()
+        assert not page.locator(".roomtile").count()
+        plot = page.locator("#plot svg[tabindex]").first
+        plot.press("Home")
+        plot.press("ArrowRight")
+        chosen = plot.get_attribute("aria-valuenow")
+        page.locator("heatshift-panel").evaluate("panel=>panel.refresh()")
+        assert plot.get_attribute("aria-valuenow") == chosen
+        assert plot.evaluate("el=>el===el.getRootNode().activeElement")
+        page.locator(".room-saving").click()
+        assert page.evaluate("window.bookQuery.zone") == fixture["zones"][0]["id"]
+        page.locator("[data-action=book-back]").click()
         page.evaluate("""() => {
             const panel=document.querySelector("heatshift-panel")
             const z=panel.zone
@@ -143,6 +206,7 @@ def run(folder):
             panel.render()
         }""")
         assert not page.locator(".price-strip,.period").count()
+        page.locator("#plan").evaluate("el=>el.open=true")
         assert "23.0°C" in page.locator(".timing").inner_text()
         page.evaluate("""() => {
             const panel=document.querySelector("heatshift-panel")
@@ -186,6 +250,7 @@ def run(folder):
         assert page.locator(".period .down").count() == 1
         assert page.locator(".period .pause").count() == 1
         assert page.locator(".period").count() == 3
+        page.locator("#plan").evaluate("el=>el.open=true")
         assert "48 h" in page.locator(".timing").inner_text()
         assert page.locator(".timing").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
         page.locator(".timing").screenshot(path=folder / "plan-320.png")
@@ -215,6 +280,26 @@ def run(folder):
             panel.render()
         }""")
         page.locator("[data-action=settings]").click()
+        modes = page.locator("#mode-preferences")
+        modes.locator("[name=away_hours]").select_option("2")
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        page.locator("[data-action=prefs-sources]").click()
+        assert modes.locator("[name=away_hours]").input_value() == "2"
+        page.locator("[data-action=discard-modes]").click()
+        assert modes.locator("[name=away_hours]").input_value() == "0"
+        modes.locator("[name=away_hours]").select_option("8")
+        modes.locator("[name=vacation_drop]").select_option("2")
+        assert "Limited" in modes.locator("#target-table").inner_text()
+        assert modes.locator("#target-table td").first.evaluate(
+            "e=>getComputedStyle(e).color===getComputedStyle(e.closest('main')).color"
+        )
+        modes.locator("[name=home_night]").uncheck()
+        modes.locator(".primary").click()
+        assert page.evaluate("window.modes.settings.away_hours") == 8
+        assert not page.evaluate("window.modes.settings.home_night")
+        assert page.evaluate("window.stay===undefined&&window.gate===undefined")
+        assert modes.locator("[name=away_hours]").input_value() == "8"
+        page.locator("[data-action=prefs-sources]").click()
         assert page.locator(".sources button").count() == 3
         assert page.locator(".sources .tag").evaluate_all(
             "labels=>labels.every(el=>el.scrollWidth<=el.clientWidth+1)"
@@ -245,11 +330,13 @@ def run(folder):
         page.get_by_text("Forecast settings saved.").wait_for()
         assert page.evaluate("window.loads")[0]["minutes"] == 90
         assert page.locator("main").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        page.locator("[data-action=prefs-heating]").click()
         page.locator("#defaults input[name=ideal]").fill("21.5")
         page.locator("#defaults .primary").click()
         page.get_by_text("Defaults saved.").wait_for()
         assert page.locator("#defaults input[name=ideal]").input_value() == "21.5"
         page.locator("[data-action=back]").click()
+        page.locator("[data-action=rooms]").click()
         assert page.evaluate("document.body.scrollWidth <= innerWidth")
         page.once("dialog", lambda dialog: dialog.dismiss())
         toggle.click()
@@ -269,6 +356,7 @@ def run(folder):
                 assert form.locator("[name=lead]").input_value() == "2"
                 form.locator("[name=lead]").select_option("3")
             if mode == "away":
+                assert form.locator("[name=hours]").input_value() == "8"
                 form.locator("[name=hours]").select_option("4")
             if mode == "auto":
                 form.locator("[name=follow]").check()
@@ -327,10 +415,12 @@ def run(folder):
             assert page.locator(".hour .mark.reconstructed").count() == 2
             page.locator(".hour").nth(2).focus()
             assert "kWh vs estimate" in page.locator(".inspect").first.inner_text()
+            if width in (1440, 390):
+                page.locator(".power").screenshot(path=folder / f"home-{width}.png")
+            page.locator(".roomtile").first.click()
             assert page.locator(".explain").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
             if width in (1440, 390):
                 page.locator(".explain").screenshot(path=folder / f"cards-{width}.png")
-                page.locator(".power").screenshot(path=folder / f"home-{width}.png")
             page.locator('[data-action="past"]').click()
             for days in [7, 30, 1]:
                 page.locator(f'[data-action="days-{days}"]').click()
@@ -407,10 +497,12 @@ def run(folder):
             assert page.evaluate("window.airMode") is True
             assert page.evaluate("window.tuned.external_threshold") == 36
             assert page.evaluate("window.tuned.external_drying") == is_floor
+            page.locator("[data-action=rooms]").click()
             if width < 950:
-                page.locator("#zone").select_option("1")
-                page.locator("#zone").select_option("0")
+                page.locator(".roomtile").nth(1).click()
+                page.locator("[data-action=rooms]").click()
             print(width, "ok")
+        page.locator(".roomtile").first.click()
         page.evaluate("""() => {
             const panel=document.querySelector("heatshift-panel")
             panel.zone.mode="tariff"
@@ -419,6 +511,7 @@ def run(folder):
         }""")
         page.get_by_text("Tariff · preview only").wait_for()
         assert "33.75 h" in page.locator(".profile").inner_text()
+        page.locator("[data-action=rooms]").click()
         toggle.click()
         page.locator("[role=switch][aria-checked=false]").wait_for()
         assert not errors, errors

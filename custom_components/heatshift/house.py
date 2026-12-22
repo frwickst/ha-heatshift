@@ -128,6 +128,7 @@ class House:
         self.predictions = None
         self.appliances = []
         self.presence = presence.automatic()
+        self.mode_defaults = presence.MODE_DEFAULTS.copy()
         self.lock = asyncio.Lock()
         self.values = None
         self.defaults = PREFERENCES.copy()
@@ -142,6 +143,7 @@ class House:
             saved = await self.store.async_load()
             if saved is not None:
                 self.presence = saved.get("presence", presence.automatic())
+                self.mode_defaults = {**presence.MODE_DEFAULTS, **saved.get("mode_defaults", {})}
                 self.appliances = saved.get("appliances", [])
                 self.values = saved.get("sources", saved)
                 self.defaults = {**PREFERENCES, **saved.get("defaults", {})}
@@ -237,17 +239,21 @@ class House:
                     active.append(e)
             await self._commit(active, self.values, dict(values))
 
+    async def save(self, **changes):
+        """Persist the complete household under the caller's lock, before publishing edits."""
+        data = dict(
+            sources=self.values,
+            defaults=self.defaults,
+            appliances=self.appliances,
+            presence=self.presence,
+            mode_defaults=self.mode_defaults,
+        )
+        await self.store.async_save({**data, **changes})
+
     async def _commit(self, active, sources, defaults):
         self.updating = True
         try:
-            await self.store.async_save(
-                dict(
-                    sources=sources,
-                    defaults=defaults,
-                    appliances=self.appliances,
-                    presence=self.presence,
-                )
-            )
+            await self.save(sources=sources, defaults=defaults)
             self.values = sources
             self.defaults = defaults
             failures = []

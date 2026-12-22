@@ -255,3 +255,149 @@ def test_smart_floor_checks_air_even_when_the_probe_recovers():
     for i in (15, -1):
         assert decision.states[i].air >= baseline.states[i].air - 0.1
         assert decision.states[i].probe >= baseline.states[i].probe - 0.15
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        dict(away_hours=3),
+        dict(away_hours=True),
+        dict(home_hours=-1),
+        dict(home_night=1),
+        dict(vacation_drop=1.2),
+        dict(away_drop=float("nan")),
+        dict(away_drop=-1),
+        dict(away_drop=11),
+        dict(away_drop=False),
+        dict(lead=25),
+        dict(smart=True, lead=0),
+        dict(smart="on"),
+        dict(unknown=0),
+    ],
+)
+def test_bad_mode_preferences(changes):
+    with pytest.raises(ValueError):
+        presence.validate_modes({**presence.MODE_DEFAULTS, **changes})
+
+
+def test_override_temperatures_boundaries_and_precedence():
+    p = Policy(21, 24, 26, away_drop=1)
+    defaults = dict(
+        presence.MODE_DEFAULTS,
+        away_hours=2,
+        home_hours=4,
+        home_night=False,
+        away_drop=0.5,
+        vacation_drop=5,
+    )
+    series = [replace(s, setback=1.5, away=True) for s in slots(24)]
+
+    def schedule(request):
+        plan = presence.configure(request, NOW, TZ, defaults)
+        return presence.apply(series, dict(plan=plan, occupied=True), zone_source=True)
+
+    guests = schedule(dict(mode="home", follow=False))
+    assert base_for(p, guests[16], "balanced") == 24
+    assert guests[17].away and guests[17].setback == 1.5
+    assert base_for(p, guests[17], "balanced") == 23
+    away = schedule(dict(mode="away", follow=False))
+    assert base_for(p, away[8], "balanced") == 23.5
+    assert base_for(p, away[9], "balanced") == 23
+    assert base_for(p, away[8], "away") == 23
+    assert base_for(replace(p, step=1), away[8], "balanced") == 24
+    assert base_for(p, replace(away[8], drying=True), "balanced") == 24
+    trip = schedule(TRIP)
+    assert base_for(p, trip[3], "balanced") == 23
+    assert base_for(p, trip[4], "balanced") == 21
+    assert base_for(p, trip[12], "balanced") == 22.5
+    assert base_for(p, replace(trip[12], away=True), "balanced") == 21
+    assert base_for(p, trip[16], "balanced") == 22.5
+    defaults.update(vacation_drop=0)
+    assert base_for(p, schedule(TRIP)[4], "balanced") == 24
+    defaults.update(vacation_drop=None)
+    assert base_for(p, schedule(TRIP)[4], "balanced") == 23
+
+
+async def test_preferences_persist_without_mutating_current_plan():
+    from custom_components.heatshift.panel import overview, set_appliances, set_mode_defaults
+
+    async with lab() as hass:
+        now = int(dt_util.utcnow().timestamp()) // 900 * 900
+        writes = fake_device(hass)
+        sensors(hass, now, prices=[7] * 48)
+        entry = await configure(hass)
+        shared = house(hass)
+        original = presence.MODE_DEFAULTS
+        custom = dict(
+            original,
+            home_night=False,
+            away_hours=8,
+            away_drop=0.5,
+            vacation_drop=3,
+            lead=4,
+            smart=True,
+        )
+        request = dict(previous=original, settings=custom)
+        with pytest.raises(Unauthorized):
+            await call(hass, set_mode_defaults, admin=False, **request)
+        assert "error" in await call(hass, set_mode_defaults, previous=original, settings={})
+        assert await call(hass, set_mode_defaults, **request) is True
+        assert "error" in await call(hass, set_mode_defaults, **request)
+        assert shared.presence == presence.automatic()
+        assert shared.mode_defaults == custom
+        view = await call(hass, overview, days=1)
+        assert view["mode_defaults"] == custom
+        assert view["zones"][0]["reduction_targets"][6] == 21
+        assert view["zones"][0]["reduction_targets"][1] == 23
+        action = dict(previous=shared.presence, settings=dict(mode="away", follow=False))
+        assert "error" in await call(hass, set_presence, mode_defaults=original, **action)
+        assert await call(hass, set_presence, mode_defaults=custom, **action) is True
+        snapshot = shared.presence.copy()
+        assert snapshot["reduction"] == 0.5 and snapshot["end"] == now + 33 * 900
+        assert await call(hass, set_mode_defaults, previous=custom, settings=original) is True
+        assert shared.presence == snapshot
+        assert await call(hass, set_appliances, items=[], previous=[]) is True
+        restored = House(hass)
+        await restored.load()
+        assert restored.mode_defaults == original and restored.presence == snapshot
+        assert await call(hass, set_mode_defaults, **request) is True
+        await shared.set_defaults(dict(shared.defaults, spread=4), shared.defaults)
+        restored = House(hass)
+        await restored.load()
+        assert restored.mode_defaults == custom and restored.presence == snapshot
+        assert not entry.runtime_data.armed and not writes
+
+
+async def test_armed_zone_uses_new_drop_only_on_explicit_activation():
+    from custom_components.heatshift.panel import set_mode_defaults
+
+    async with lab() as hass:
+        now = int(dt_util.utcnow().timestamp()) // 900 * 900
+        writes = fake_device(hass)
+        sensors(hass, now, prices=[7] * 48)
+        z = (await configure(hass)).runtime_data
+        await z.work(z.db.append, synthetic(now), now)
+        await z.change(mode="balanced", arm=True, retrain=True)
+        assert z.armed
+        before = list(writes)
+        shared = house(hass)
+        saved = dict(shared.mode_defaults, away_drop=1.5)
+        assert (
+            await call(hass, set_mode_defaults, previous=shared.mode_defaults, settings=saved)
+            is True
+        )
+        assert z.armed and writes == before and z.data["target"] == 23.5
+        assert (
+            await call(
+                hass,
+                set_presence,
+                previous=shared.presence,
+                mode_defaults=saved,
+                settings=dict(mode="away", follow=False),
+            )
+            is True
+        )
+        assert writes == before
+        await z.tick(force=True)
+        assert z.data["schedule"][0]["baseline_target"] == 22
+        assert z.data["target"] == 22 and z.armed

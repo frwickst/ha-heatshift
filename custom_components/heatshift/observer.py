@@ -8,7 +8,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event, async_track_utc_time_change
 from homeassistant.util import dt as dt_util
 
-from . import comparison, relay
+from . import accounting, comparison, relay
 from .energy import daily, rating
 from .inputs import power
 from .planner import Policy
@@ -157,6 +157,11 @@ def aggregate(db, end, tz, ids, nominal, controls, raw, begin, cfg, source, clea
     )
     policy = Policy(**{k: cfg[k] for k in Policy.__dataclass_fields__ if k in cfg})
     totals = daily(rows, end, tz, source, policy, ledger)
+    pairs = comparison.recorded(db, end - 14 * 86400, end)
+    estimate = accounting.completed(pairs, ledger, today, end // 900 * 900)
+    totals.update(
+        estimated_saving_today=estimate["difference"], estimated_minutes_today=estimate["minutes"]
+    )
     training = rows if clean is None else [r for r in rows if r.ts in clean]
     return dict(
         periods=periods,
@@ -168,9 +173,7 @@ def aggregate(db, end, tz, ids, nominal, controls, raw, begin, cfg, source, clea
         counter_hours=(end - begin) / 3600,
         counter_estimate=window.get("energy") if window["minutes"] * 60 == end - begin else None,
         through=end,
-        comparison=comparison.audit(
-            comparison.recorded(db, end - 14 * 86400, end), ledger, today, end, rows
-        ),
+        comparison=comparison.audit(pairs, ledger, today, end, rows),
         response=relay.response(ledger, training, cfg["low"])
         if training and training[-1].ts == end
         else {},

@@ -9,7 +9,7 @@ A local Home Assistant custom integration for price-aware heating. Each thermost
 1. Use Home Assistant Core 2026.12 or later. Open **Marketplace** or **HACS** and add `https://github.com/frwickst/ha-heatshift` as a custom repository of type **Integration**.
 2. Download HeatShift and restart Home Assistant when prompted. For manual installation, copy only `custom_components/heatshift` into your configuration directory under `custom_components/` and restart.
 3. Go to **Settings → Devices & services → Add integration → HeatShift**. Add a first zone and choose the correct thermostat feedback type. Enter the normal target without any temporary boost or setback.
-4. Open **HeatShift → Settings** in the sidebar. Under **Shared by all zones**, review **Main power**, **Weather** and **Electricity price**. Each opens its own searchable picker. You can save one without changing the others, even with HeatShift off.
+4. Open **HeatShift → Settings → Sources** in the sidebar. Under **Shared by all zones**, review **Main power**, **Weather** and **Electricity price**. Each opens its own searchable picker. You can save one without changing the others, even with HeatShift off.
 5. Add the remaining thermostats. They automatically use the shared sources. Keep **Allow manual arming** and **Permit timed HVAC Off in Savings** off. You can finish setting up every zone with HeatShift off.
 
 ### Master switch
@@ -20,20 +20,24 @@ Turning on the master starts observation. It never arms a thermostat. Each zone 
 
 ### Household modes
 
-Open **HeatShift → Household**. The room cards show what each thermostat measures, the active target and the next planned change when available. Choose a room to inspect its history and forecast.
+Choose **Settings → Modes** to save defaults for Home, Away and Vacation. Check the daytime targets before saving. An asterisk means a room minimum limits the requested reduction. A dagger means HeatShift rounded to a supported thermostat step. A room with its own Away profile stays Away. The table shows starting targets before price shifts, holds and drying protection.
+
+**Save modes** changes the defaults for your next activation. It leaves the active schedule and thermostat permissions alone. To start or replace a mode, use the buttons on the HeatShift overview, review the times and targets, and confirm. **Configure Auto** also opens a confirmation before switching modes.
 
 | Mode | When to use it |
 | --- | --- |
 | Auto | Keep existing room settings. Optionally follow Home Assistant’s `zone.home` for rooms without their own presence sensor. An unknown count leaves normal heating in place. |
-| Home | Keep the usual schedule for guests even when everyone tracked has left. |
-| Away | Apply each room’s configured away reduction. Choose 2, 4, 8 or 24 hours, or keep it until you switch back. Home supports the same durations. |
-| Vacation | Enter a departure and return in the Home Assistant time zone. Leave departure blank to start now. Choose 0–24 hours of normal heating before the return. The default is two hours. |
+| Home | Ignore absence for guests. Keep night reductions or skip them during Home. |
+| Away | Use a shared reduction or each room’s own Away reduction. Choose 2, 4, 8 or 24 hours, or keep it until you switch back. Home supports the same durations. |
+| Vacation | Save a separate reduction and return window. On activation enter a departure and return in the Home Assistant time zone. Leave departure blank to start now. Choose 0–24 hours of normal heating before the return. The default is two hours. |
 
 Household presence is off by default. Only enable it if Home Assistant tracks everyone. HeatShift waits for the home zone to stay empty for 30 minutes by default. Choose 0, 15, 30, 60 or 120 minutes in **Auto**. A return clears the delay. The delay applies only to automatic absence inferred from `zone.home`.
 
+Both reduction selectors default to **Per room**. This follows the Away value under **Settings → Heating** and any individual overrides. Alternatively choose 0–10°C in half-degree steps. Room limits still apply.
+
 Select **Auto** to cancel a trip or end an override early. Saving a different household mode replaces the previous one. There is one trip at a time. Timed overrides count from the next quarter hour. Vacation dates use quarter-hour boundaries. Ambiguous or skipped local times at clock changes are rejected. The schedule survives a restart and expires even if Home Assistant was offline at the end.
 
-The return lead restores the usual schedule. Actual temperature on arrival depends on heating capacity and existing limits. Once the trip ends, Auto reads current presence again. Home keeps night settings. An explicit per-zone Away profile stays Away. The master switch, zone permissions, manual overrides, guided learning, price plans, drying and thermostat limits remain in force. Saving a mode never arms a zone. Live forecasts refresh on the next five-minute cycle, with control decisions at quarter hours. Check the Status sensor’s `household_mode` and `away` attributes and the Recommended target schedule’s `away` field.
+The return lead restores the usual schedule. Actual temperature on arrival depends on heating capacity and existing limits. Once the trip ends, Auto reads current presence again. Home keeps night settings by default. An explicit per-zone Away profile stays Away. The master switch, zone permissions, manual overrides, guided learning, price plans, drying and thermostat limits remain in force. Saving a mode never arms a zone. Live forecasts refresh on the next five-minute cycle, with control decisions at quarter hours. Check the Status sensor’s `household_mode` and `away` attributes and the Recommended target schedule’s `away` field.
 
 ### Smart return
 
@@ -45,7 +49,7 @@ The controller compares later quarter-hour starts with using the entire window. 
 
 ### Room thermometers that report only changes
 
-For a thermometer that sends a value only when the temperature changes, disarm its zone and enable **Tune zone → Room thermometer reports only changes**. HeatShift accepts the last valid reading while Home Assistant reports that sensor as available. An unchanged reading alone cannot distinguish a steady room from a silent device, so use this setting only with reliable availability reporting. Changing the room sensor resets this option. Unknown, unavailable, restored and invalid readings still block control. A full heating pause still requires recent feedback. With history import enabled, HeatShift can also recover training intervals from the current sensors without rewriting energy or cost records.
+For a thermometer that sends a value only when the temperature changes, disarm its zone and enable **Room settings → Room thermometer reports only changes**. HeatShift accepts the last valid reading while Home Assistant reports that sensor as available. An unchanged reading alone cannot distinguish a steady room from a silent device, so use this setting only with reliable availability reporting. Changing the room sensor resets this option. Unknown, unavailable, restored and invalid readings still block control. A full heating pause still requires recent feedback. With history import enabled, HeatShift can also recover training intervals from the current sensors without rewriting energy or cost records.
 
 ### Learning progress
 
@@ -67,9 +71,11 @@ The guide and optional dashboard card are served locally under `/heatshift-asset
 
 ## HeatShift sidebar
 
-**Overview** shows whole-home electricity and the selected heating forecast even with the master off. Recorded energy comes from five-minute mean power in Recorder, counting positive load only. For each hour, the forecast uses the median of the previous seven days’ hourly averages with at least ten readings per hour. This fills gaps and remaining intervals today and estimates tomorrow on the same scale. A full total requires coverage for every interval. Cost uses the selected zone’s variable tariff and appears for a day only when every quarter is priced. With the master on, the forecast can separate controlled heating and scheduled appliances from ordinary household use.
+**Overview** shows the active household mode, daily savings estimates, one set of room cards and the whole-home electricity chart. Select a room for current readings, the target, what changes next, its thermostat plan, temperature history and forecast. **All rooms** takes you back to your place on the overview.
 
-**Settings → Scheduled loads** accepts up to three independent appliance meters. For each, choose a power sensor with Recorder statistics in W or kW, a date and time entity for the next start, average watts and minutes. Use distinct devices whose power is already included in the house meter. The integration never schedules a device. Clear both selectors to remove an entry.
+**Home electricity** remains available with the master off. Recorded energy comes from five-minute mean power in Recorder, counting positive load only. For each hour, the forecast uses the median of the previous seven days’ hourly averages with at least ten readings per hour. This fills gaps and remaining intervals today and estimates tomorrow on the same scale. A full total requires coverage for every interval. Cost uses the first loaded room’s variable tariff and appears for a day only when every quarter is priced. With the master on, the forecast can separate controlled heating and scheduled appliances from ordinary household use.
+
+**Settings → Sources → Scheduled loads** accepts up to three independent appliance meters. For each, choose a power sensor with Recorder statistics in W or kW, a date and time entity for the next start, average watts and minutes. Use distinct devices whose power is already included in the house meter. The integration never schedules a device. Clear both selectors to remove an entry.
 
 HeatShift subtracts matched power samples for these loads and eligible controlled zones before computing the median. It adds back scheduled power by time overlap and planned heating by quarter. A controlled zone needs at least 240 prior five-minute relay records and a current plan. Untracked use stays in the remainder. Without an upcoming or in-progress start, that appliance stays in the historical profile. Beyond the heating horizon, appliances can still use their own paired history with heating left in other use. Missing matched history falls back to the whole-home median. Itemised totals cover only the intervals that could be separated. The dashboard warns when it falls back. Previously saved predictions stay frozen after each hour begins.
 
@@ -81,12 +87,12 @@ If the best candidate in the standard planner would leave the zone too cold at t
 
 With the master off, opening a zone uses available journal data and up to ten days of Recorder history for a temporary simulation. The simulation requires a validated temperature response and two hours of contiguous prices. It uses constant outdoor temperature and excludes timed pauses. It uses Balanced for learning, advisory, manual and tariff modes. Savings requires calibrated power. The panel never feeds preview results back to the controller. Stored comparisons and automatic power calibration require observation.
 
-**Settings → Household defaults** contains the temperature ranges, price and savings thresholds, pause rules, night and away schedule, hold interval and variable fee. Save once for all inheriting zones. On upgrade, values different from factory defaults are retained as individual overrides. Use **Tune zone → Use household defaults** and save to clear overrides. Thermostat and room limits, profile selection and control permissions remain separate. Use **Settings → Manage thermostats** for sensors and device permissions.
+**Settings → Heating → Household defaults** contains the temperature ranges, price and savings thresholds, pause rules, night and away schedule, hold interval and variable fee. Save once for all inheriting zones. On upgrade, values different from factory defaults are retained as individual overrides. Use **Room settings → Use household defaults** and save to clear overrides. Thermostat and room limits, profile selection and control permissions remain separate. Use **Settings → Manage thermostats** for sensors and device permissions.
 
 
 The admin sidebar appears when the integration loads. The three shared settings apply to existing and future zones. On upgrade, values that agree are adopted automatically. If sources differ, **Varies by zone** keeps the old assignments until you choose a replacement. Disarm all zones and wait for any restoration to finish before changing shared sources.
 
-Zone setup suggests the thermostat’s demand sensor when its name matches. Advanced settings let you override the outdoor thermometer and phase meters. Existing overrides are preserved. Use **Tune zone** to adjust targets, independent air limits or price spread while disarmed. Use **Settings** to change sensors, costs or scheduling.
+Zone setup suggests the thermostat’s demand sensor when its name matches. Advanced settings let you override the outdoor thermometer and phase meters. Existing overrides are preserved. Use **Room settings** to adjust targets, independent air limits or price spread while disarmed. Use **Settings** to change sensors, costs or scheduling.
 
 - **History** covers rolling 24-hour, 7-day and 30-day windows. Charts group readings into 15-minute, 3-hour or 12-hour intervals. Hover, touch or focus a graph and press left or right to inspect an interval. Priced coverage is the percentage of expected five-minute samples with both energy and tariff data. Partial totals omit gaps. Outside-range minutes include either a probe or an air limit breach, counted once per interval. Journal history uses the selected limits. Relay intervals retain their original power estimate. Demand estimates use current calibration. Recorded quotes retain their own fees.
 - **Forecast** covers contiguous prices up to 48 hours, from the start of the current quarter. Compare the plan with usual targets including away and night settings. The panel explicitly shows extra cost when maintaining comfort costs more.
@@ -99,7 +105,7 @@ For a resistive floor with no dedicated circuit meter, HeatShift looks for the t
 
 A resistive room thermostat with an explicit load and no dedicated meter can also contribute. HeatShift checks the heating and idle transitions against paired steps on the phase or main power meter. Only new blocks following independent validation count. An unvalidated device continues to use its existing demand estimate. This check never changes a device rating.
 
-- **Heating relays** shows live estimated watts, relay time and priced cost today. Select a row to inspect the zone and expand its load summary for month and year to date, calibration and floor response. Grey on the history strip means idle, mint means heating, and gaps mean unknown. The 24-hour view uses event times. Longer views show proportions within each interval.
+- **Rooms** shows live estimated heating watts where a relay is available. Open a room and expand **Relay history** for today, month and year to date, calibration and floor response. Grey on the history strip means idle, mint means heating, and gaps mean unknown. The 24-hour view uses event times. Longer views show proportions within each interval.
 - **Accounting** splits runs at five-minute boundaries and applies each block’s recorded price. Energy is seconds on × watts ÷ 3,600,000 in kWh. Delayed cumulative counter reports are a cross-check. A device can derive both power and energy from the same configured load. For independent measurement, use a circuit meter. HeatShift never adds relay energy to a meter or registers a second Energy dashboard source.
 - **Coverage** matters. Relay-only totals omit unverified and missing periods. Main history and daily totals fall back to calibrated demand for such periods, leaving unpriced consumption out of cost. The first cycle establishes evidence that an idle relay can switch on. With history import enabled, startup checks the last 24 hours against available journal samples. Otherwise it starts with the next full block. Annual figures cover available history only.
 - **Power checks** use both edges of a cycle on the selected phase or house meter. Ambiguous changes are rejected. At least eight consistent matches spanning one hour are needed for refinement. A manual rating wins. Adjustments apply prospectively to relay accounting only. HeatShift never changes the thermostat’s fixed load.
@@ -110,7 +116,7 @@ Home Assistant exposes relay activity, watts, matched cycles, run time, coverage
 
 ## Savings profile
 
-Set preferences in **HeatShift → Settings**. Select **Tune zone → Savings profile** for each eligible zone. Review the existing thermostat and room limits, save while disarmed, then open Forecast. Selecting this profile never arms automatic control. Turning it off from the panel returns to Advisory. Selecting another profile through HA also disarms Savings. A separate air sensor and validated room model are required for floor feedback. Ambient thermostats use their own temperature. All zones require calibrated power or a fitted dedicated meter.
+Set preferences in **HeatShift → Settings**. Select **Room settings → Savings profile** for each eligible zone. Review the existing thermostat and room limits, save while disarmed, then open Forecast. Selecting this profile never arms automatic control. Turning it off from the panel returns to Advisory. Selecting another profile through HA also disarms Savings. A separate air sensor and validated room model are required for floor feedback. Ambient thermostats use their own temperature. All zones require calibrated power or a fitted dedicated meter.
 
 | Room-air preference | Initial setting |
 | --- | --- |
@@ -141,6 +147,24 @@ The experimental planner compares purchases, lower setpoints and combined cycles
 
 ## Estimated savings
 
+The three numbers on the overview compare heating costs in euros. A positive value means a saving. A negative value means extra spend. A dash means there is no comparison. The household total includes eligible rooms only.
+
+| Number | Period and evidence |
+| --- | --- |
+| So far today | Completed, priced quarters since local midnight with confirmed automatic targets. |
+| By midnight | The estimate so far plus the current forecast from the start of the active quarter. With no completed evidence, **Rest of today** shows the forecast alone. |
+| Tomorrow | The portion of tomorrow covered by contiguous prices and a current automatic plan. Partial forecasts are labelled. |
+
+Open **Estimated savings → History** for the home or select the savings figure in a room. Choose 7 or 30 local dates and use the range arrows to go further back, up to 400 days of retained data. The total includes only completed comparisons. Select a bar, use the previous and next day buttons or press the arrow keys to inspect that date. Home and End select the first and last dates. A cross marks unavailable data. A flat white mark means a zero estimate. Room hours add up across thermostats, so two rooms reporting for one hour contribute two hours.
+
+HeatShift replays two paths from the same observation at the start of each local day, after gaps and when the usual target changes. One holds the usual target. The other follows the automatic targets confirmed by the thermostat. Each uses the model, outdoor conditions and tariff captured for that quarter. Savings equal the first modeled cost minus the second. This includes absence and night settings as well as price changes. Stored heat and recovery can affect another day. The forecast starts from the latest observed state.
+
+Only on-time decisions with three supervised, priced five-minute relay records and matching acknowledgements count. Advisory suggestions, timed Off periods and missing evidence leave gaps. Older records can contribute when they have this evidence. Relay cost appears separately over exactly the same intervals. Comparing two model paths keeps meter and model differences from producing a saving when the targets were identical. These estimates cannot establish your exact bill without HeatShift.
+
+Rooms with relay support expose **Estimated saving from confirmed control today** and **Estimated saving coverage today**. Each room also has **Forecast saving remaining today** and **Forecast saving tomorrow**. The two forecast sensors require automatic control and full coverage of their respective periods. The panel can also show labelled partial forecasts.
+
+### Detailed room comparisons
+
 **Forecast** models the plan and a constant usual target from the same observation over the same prices. The plan includes configured setbacks and planned pauses. Static holds the usual target even during away and night settings. A separate reserve estimates recovery beyond the quoted horizon.
 
 **History → Compare costs** uses a private journal. It records the first modeled plan at the start of each quarter with calibrated power and a valid forecast. The usual target and the plan advance independent simulated temperatures. New records preserve stored heat over midnight. The simulation restarts from observed conditions after a missing interval or a change of profile or usual target. Paused quarters model zero heating and the projected cooling state. The summary counts only completed matching quarters. Installation starts an empty comparison history. Selecting a time period never adds overlapping full forecasts.
@@ -161,7 +185,7 @@ In **HeatShift → Forecast** with Savings selected, expand **Cooling forecast**
 
 The plan compares one potential pause with the Savings setpoint plan. Extra savings include the cost of preheating and estimated catch-up. The forecast assumes zero heating energy during an Off interval. A zero demand reading cannot prove zero watts. Use a dedicated meter to check actual energy. The estimated electricity for the available window is a separate quantity from the optional stored thermal energy estimate, which requires calibrated capacity.
 
-Under **Tune zone → Heating pauses**, set the maximum duration in 15-minute steps (default 30, maximum 120, zero disables), minimum additional saving (default 1 cent per pause) and temperature margin (default 0.2°C). The model may require a larger margin or skip a peak. Forecasts are revised as conditions change. Do not add savings from overlapping forecasts.
+Under **Room settings → Heating pauses**, set the maximum duration in 15-minute steps (default 30, maximum 120, zero disables), minimum additional saving (default 1 cent per pause) and temperature margin (default 0.2°C). The model may require a larger margin or skip a peak. Forecasts are revised as conditions change. Do not add savings from overlapping forecasts.
 
 **Device control is disabled by default.** Keep it disabled unless the thermostat controls a resistive circuit and you have verified local protections, temperature and power reporting in Off, restoration to Heat and an independent means of resuming heat during a Home Assistant outage. An outage can leave a thermostat off indefinitely. A supported mode alone does not establish these properties. Never enable timed Off for a heat pump. If verified, the additional checkbox is **Permit timed HVAC Off in Savings** under Scheduling and controls. This does not arm the zone. Disable competing schedules before any control test.
 
@@ -170,7 +194,7 @@ While paused, Home Assistant checks the device each minute and attempts early re
 ## External heat
 
 For a floor warmed by a nearby sauna, or a room with a stove, turn off automatic
-control for that zone and open **HeatShift → Tune zone → External heat**. Choose
+control for that zone and open **HeatShift → Room settings → External heat**. Choose
 a separate climate device, Celsius temperature sensor or on/off indicator. Save,
 check the forecast and enable automatic control again once the model is ready.
 The source is optional and read-only. You can connect it to more than one zone.

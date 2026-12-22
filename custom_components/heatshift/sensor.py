@@ -8,6 +8,8 @@ from .const import DOMAIN
 from .entity import ZoneEntity
 
 RELAY = {
+    "estimated_saving_today": ("Estimated saving from confirmed control today", "EUR"),
+    "estimated_minutes_today": ("Estimated saving coverage today", "min"),
     "relay_state": ("Relay activity", None),
     "relay_w": ("Relay power estimate", "W"),
     "relay_rating": ("Relay load rating", "W"),
@@ -96,6 +98,8 @@ METRICS = {
     "outside_forecast": ("Forecast outside comfort", "min"),
     "cost": ("Forecast heating cost", "EUR"),
     "static_cost": ("Forecast static cost", "EUR"),
+    "remaining_saving_today": ("Forecast saving remaining today", "EUR"),
+    "planned_saving_tomorrow": ("Forecast saving tomorrow", "EUR"),
     "vs_static": ("Forecast saving versus static", "EUR"),
     "static_cost_today": ("Modeled static cost today", "EUR"),
     "plan_cost_today": ("Modeled plan cost today", "EUR"),
