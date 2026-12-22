@@ -216,6 +216,9 @@ async def overview(hass, connection, msg):
         result["mode_defaults"] = shared.mode_defaults
         result["sources"] = shared.values
         result["appliances"] = shared.appliances
+        result["observations"] = dict(
+            config=shared.observations.config, latest=shared.observations.latest
+        )
         result["defaults"] = shared.defaults
         result["factory"] = PREFERENCES
         result["limits"] = LIMITS
@@ -531,6 +534,59 @@ async def set_presence(hass, connection, msg):
     connection.send_result(msg["id"], True)
 
 
+@ws.websocket_command(
+    {
+        "type": DOMAIN + "/observations",
+        vol.Required("previous"): dict,
+        vol.Required("config"): {str: str},
+    }
+)
+@ws.require_admin
+@ws.async_response
+async def set_observations(hass, connection, msg):
+    from .observations import validate
+
+    shared = house(hass)
+    obs = shared.observations
+    async with shared.lock, obs.lock:
+        if shared.values is None or obs.config != msg["previous"]:
+            connection.send_error(msg["id"], "stale", "Refresh sources and try again.")
+            return
+        cfg = msg["config"]
+        try:
+            validate(hass, cfg)
+        except ValueError as exc:
+            connection.send_error(msg["id"], "invalid_settings", str(exc))
+            return
+        await shared.save(observations=cfg)
+        obs.config, obs.latest = cfg, None
+    await obs.capture(shared, master(hass))
+    connection.send_result(msg["id"], dict(config=cfg, latest=obs.latest))
+
+
+@ws.websocket_command(
+    {
+        "type": DOMAIN + "/observation_history",
+        vol.Optional("until"): int,
+        vol.Optional("days", default=1): vol.All(int, vol.Range(min=1, max=7)),
+    }
+)
+@ws.require_admin
+@ws.async_response
+async def observation_history(hass, connection, msg):
+    obs = house(hass).observations
+    end = msg.get("until", int(dt_util.utcnow().timestamp()) + 1)
+    async with obs.lock:
+        rows = (
+            await hass.async_add_executor_job(
+                obs.history, obs.config, end - msg["days"] * 86400, end
+            )
+            if obs.config
+            else []
+        )
+        connection.send_result(msg["id"], dict(config=obs.config, rows=rows))
+
+
 async def setup_panel(hass):
     for handler in (
         overview,
@@ -541,6 +597,8 @@ async def setup_panel(hass):
         set_defaults,
         guided_learning,
         set_appliances,
+        set_observations,
+        observation_history,
         set_mode_defaults,
         set_presence,
     ):
@@ -551,6 +609,6 @@ async def setup_panel(hass):
         "heatshift-panel",
         sidebar_title="HeatShift",
         sidebar_icon="mdi:heating-coil",
-        module_url="/heatshift-assets/heating-panel.js?v=1.19.1",
+        module_url="/heatshift-assets/heating-panel.js?v=1.20.0",
         require_admin=True,
     )

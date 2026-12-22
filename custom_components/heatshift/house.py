@@ -10,6 +10,7 @@ from homeassistant.helpers.storage import Store
 from . import presence
 from .const import DEFAULTS, DOMAIN, SAVINGS
 from .inputs import quote_map
+from .observations import Observations
 from .thermal import number
 
 PREFERENCES = {
@@ -127,6 +128,7 @@ class House:
         self.prediction_lock = asyncio.Lock()
         self.predictions = None
         self.appliances = []
+        self.observations = Observations(hass)
         self.presence = presence.automatic()
         self.mode_defaults = presence.MODE_DEFAULTS.copy()
         self.lock = asyncio.Lock()
@@ -145,6 +147,7 @@ class House:
                 self.presence = saved.get("presence", presence.automatic())
                 self.mode_defaults = {**presence.MODE_DEFAULTS, **saved.get("mode_defaults", {})}
                 self.appliances = saved.get("appliances", [])
+                self.observations.config = saved.get("observations", {})
                 self.values = saved.get("sources", saved)
                 self.defaults = {**PREFERENCES, **saved.get("defaults", {})}
                 return
@@ -245,6 +248,7 @@ class House:
             sources=self.values,
             defaults=self.defaults,
             appliances=self.appliances,
+            observations=self.observations.config,
             presence=self.presence,
             mode_defaults=self.mode_defaults,
         )

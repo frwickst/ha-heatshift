@@ -33,9 +33,11 @@ nav{margin:22px 0 14px;flex-wrap:wrap}
 .box{background:var(--panel);border:1px solid var(--border);border-radius:7px;padding:18px}
 .metric strong{display:block;font-size:clamp(24px,2.25vw,35px);font-weight:500;line-height:1.4;margin:6px 0;letter-spacing:-1px}
 .compare{margin-top:12px}.audit .row,.audit p{flex-wrap:wrap;gap:6px;overflow-wrap:anywhere}
-#appliances select,#appliances input{display:block;width:100%;min-width:0;margin:5px 0 10px}
-#appliances fieldset{margin:12px 0;border:1px solid var(--border);min-width:0}
-#appliances label{display:block}#appliances summary{cursor:pointer}.chart{margin:12px 0}.tools{flex-wrap:wrap}.tools select{background:#14161a}
+#observe select,#appliances select,#appliances input{display:block;width:100%;min-width:0;margin:5px 0 10px}
+#observe fieldset,#appliances fieldset{margin:12px 0;border:1px solid var(--border);min-width:0}
+#observe{margin:14px 0}#observe details{margin:10px 0;overflow-wrap:anywhere}#observe summary{cursor:pointer}
+.observed{margin:18px 0}.observed .row{justify-content:space-between;overflow-wrap:anywhere}.observed>.row:not(:first-child){padding:10px 0;border-top:1px solid var(--border)}.observed>p{margin:5px 0 12px}.observed b{text-align:right;font-size:14px;min-width:72px}
+#observe label,#appliances label{display:block}#appliances summary{cursor:pointer}.chart{margin:12px 0}.tools{flex-wrap:wrap}.tools select{background:#14161a}
 svg{display:block;width:100%;touch-action:pan-y}svg text{font:12px system-ui;fill:var(--sub)}
 .detail{display:flex;gap:7px 18px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--border);padding-top:13px;font-size:13px}
 .detail span{color:var(--sub)}.detail b{font-weight:500;color:#fff}
@@ -665,6 +667,67 @@ class HeatShiftPanel extends HTMLElement{
      return this.applyPage(this.scrollTop)
    }
  }
+ observationSettings(){
+   if(!this.r.observations)return ""
+   const cfg=this.r.observations.config, states=Object.values(this.h.states||{})
+   const field=(key,label,type="°C|C")=>{
+     const ok=s=>type==="climate"?s.entity_id.startsWith("climate."):
+       s.entity_id.startsWith("sensor.")&&type.split("|").includes(s.attributes.unit_of_measurement)&&(type!=="kWh|Wh"||["total","total_increasing"].includes(s.attributes.state_class))
+     const ids=states.filter(ok).map(s=>s.entity_id).sort()
+     if(cfg[key]&&!ids.includes(cfg[key]))ids.unshift(cfg[key])
+     return `<label>${label}<select name="${key}"><option value="">None</option>${ids.map(id=>`<option value="${html(id)}" ${id===cfg[key]?"selected":""}>${html(this.h.states[id]?.attributes.friendly_name||id)} · ${html(id)}</option>`).join("")}</select></label>`
+   }
+   const meters="kWh|Wh"
+   return `<form id="observe" class="box"><details><summary>Heating observations · ${Object.keys(cfg).length} sources</summary>
+   <p>Read only. Samples every five minutes while HeatShift is on. These selections never change the plan or control devices. Clear a group to stop tracking it.</p>
+   <fieldset><legend>Fireplace</legend>${field("hearth","Near the fireplace")}${field("room","Room reference")}
+   <p>A rise of 1.5°C within an hour and a 2°C lead over the room suggest a fire. This is a heat estimate, not a safety alarm.</p></fieldset>
+   <fieldset><legend>Heat pumps</legend>${field("ac_energy","Shared energy counter",meters)}${field("ac_power","Shared power","W|kW")}
+   ${[1,2].map(i=>field("pump_"+i,"Pump "+i,"climate")+field("air_"+i,"Room temperature "+i)).join("")}</fieldset>
+   ${Array.from({length:6},(_,j)=>j+1).map(i=>`<details><summary>Radiator ${i} · ${html(this.h.states[cfg["radiator_"+i]]?.attributes.friendly_name||cfg["energy_"+i]||"Unused")}</summary>${field("radiator_"+i,"Thermostat","climate")}${field("energy_"+i,"Energy counter",meters)}${field("ambient_"+i,"Room temperature")}</details>`).join("")}
+   <button type="submit" class="primary">Save observations</button><p role="status"></p></details></form>`
+ }
+ async saveObservations(form){
+   const config=Object.fromEntries([...new FormData(form)].filter(([,v])=>v))
+   const msg=form.querySelector("[role=status]"),button=form.querySelector("button")
+   button.disabled=true
+   try{
+     this.r.observations=await this.h.callWS({type:"heatshift/observations",previous:this.r.observations.config,config})
+     this.dirty=false
+     form.querySelector("summary").textContent="Heating observations · "+Object.keys(config).length+" sources"
+     form.querySelectorAll("details details summary").forEach((el,j)=>{
+       const i=j+1
+       el.textContent="Radiator "+i+" · "+(this.h.states[config["radiator_"+i]]?.attributes.friendly_name||config["energy_"+i]||"Unused")
+     })
+     msg.textContent=this.r.enabled?"Saved · Observation only":"Saved · Sampling starts when HeatShift is on"
+     this.root.querySelectorAll("#defaults button,#defaults input,.sources button,#appliances button,#appliances select,#appliances input").forEach(b=>b.disabled=false)
+   }catch(e){msg.textContent=e.message||"Unable to save observations."}
+   finally{button.disabled=false}
+ }
+ observationCard(){
+   const o=this.r.observations
+   if(!o||!Object.keys(o.config).length)return ""
+   const {config:c,latest:x}=o
+   const title='<div class="row"><h3>Other heating</h3><span class="tag mint">Observe only</span></div>'
+   if(!this.r.enabled||!x||this.r.now-x.at>600)return `<section class="box observed">${title}<p>${!this.r.enabled?"Paused":"Waiting for fresh readings"}</p></section>`
+   const read=k=>x.values[k]?.value
+   const label=k=>html(this.h.states[c[k]]?.attributes.friendly_name||c[k])
+   const line=(name,detail,value)=>`<div class="row"><div>${name}<p>${detail}</p></div><b>${value}</b></div>`
+   const meter=k=>{
+     const m=x.meters[k]
+     return !c[k]?"":read(k)==null?"Meter unavailable":m?.through?`${num(m.kwh,2," kWh")} · ${eur(m.cost)} · ${hoursFor(m.minutes)} tracked`:"Waiting for energy history"
+   }
+   const mode=k=>read(k)?html(read(k).mode)+(read(k).target==null?"":" · target "+num(read(k).target,1,"°")):"Unavailable"
+   const fire=x.fire
+   const status={likely:"Likely fire",quiet:"Quiet",cooling:"Cooling down",learning:"Learning",unknown:"Check readings"}
+   return `<section class="box observed">${title}
+   <p>Today · sampled ${this.when(x.at,false)} · ${x.samples} samples</p>
+   ${fire?line("Fireplace",num(read("hearth"),1,"°C")+" near hearth · "+num(read("room"),1,"°C")+" room"+(fire.since?" · since "+this.when(fire.since):x.last_fire?" · last detected "+this.when(x.last_fire):""),status[fire.phase]||"—"):""}
+   ${c.ac_energy||c.ac_power?line("Heat pumps · shared meter",meter("ac_energy"),num(read("ac_power"),0," W")):""}
+   ${[1,2].map(i=>c["pump_"+i]?line(label("pump_"+i)+" · pump",mode("pump_"+i),num(read("air_"+i),1,"°C")):"").join("")}
+   ${[1,2,3,4,5,6].map(i=>c["radiator_"+i]||c["energy_"+i]?line(label(c["radiator_"+i]?"radiator_"+i:"energy_"+i)+" · radiator",[c["radiator_"+i]?mode("radiator_"+i):"",meter("energy_"+i)].filter(Boolean).join(" · "),num(read("ambient_"+i),1,"°C")):"").join("")}
+   <small>Recorded energy only. Delayed reports can leave gaps. Excluded from savings and control.</small></section>`
+ }
  loadSettings(){
    if(!this.r.appliances)return ""
    const states=Object.values(this.h.states||{})
@@ -701,7 +764,7 @@ class HeatShiftPanel extends HTMLElement{
      this.dirty=false
      form.querySelector("summary").textContent="Scheduled loads · "+items.length+" configured"
      msg.textContent="Forecast settings saved."
-     this.root.querySelectorAll("#defaults button,#defaults input,.sources button").forEach(b=>b.disabled=false)
+     this.root.querySelectorAll("#defaults button,#defaults input,.sources button,#observe button,#observe select").forEach(b=>b.disabled=false)
    }catch(e){msg.textContent=e.message||"Unable to save loads."}
    finally{submit.disabled=false}
  }
@@ -823,7 +886,7 @@ class HeatShiftPanel extends HTMLElement{
      <section ${pane==="sources"?"":"hidden"}>
      <p class="notice">Choose a source to update it for all zones. You can edit settings with HeatShift off.</p>
      ${this.sourceSettings()}
-     ${this.loadSettings()}</section>
+     ${this.observationSettings()}${this.loadSettings()}</section>
      <section ${pane==="heating"?"":"hidden"}><h3>Household defaults</h3>
      <p class="notice">Applies to new and existing zones. Custom values stay in place. Thermostat and room limits always take priority.</p>
      <form id="defaults">
@@ -851,15 +914,19 @@ class HeatShiftPanel extends HTMLElement{
    this.bindModes()
    this.savedModes=false
    this.saved=false
+   this.root.querySelector("#observe")?.addEventListener("input",()=>{
+     this.dirty=true
+     this.root.querySelectorAll("#defaults button,#defaults input,.sources button,#appliances button,#appliances select,#appliances input").forEach(b=>b.disabled=true)
+   })
    this.root.querySelector("#appliances")?.addEventListener("input",()=>{
      this.dirty=true
-     this.root.querySelectorAll("#defaults button,#defaults input,.sources button").forEach(b=>b.disabled=true)
+     this.root.querySelectorAll("#defaults button,#defaults input,.sources button,#observe button,#observe select").forEach(b=>b.disabled=true)
    })
    const form=this.root.querySelector("#defaults")
    form.oninput=()=>{
      this.dirty=true
      form.querySelector("#feedback").textContent="Save or discard changes before editing sources."
-     this.root.querySelectorAll(".sources button,#appliances button,#appliances input,#appliances select").forEach(b=>b.disabled=true)
+     this.root.querySelectorAll(".sources button,#observe button,#observe select,#appliances button,#appliances input,#appliances select").forEach(b=>b.disabled=true)
    }
  }
  async saveDefaults(form){
@@ -1354,6 +1421,7 @@ class HeatShiftPanel extends HTMLElement{
   e.preventDefault()
   const form=e.target
   if(form.id==="mode-preferences")return this.saveModes(form)
+  if(form.id==="observe")return this.saveObservations(form)
   if(form.id==="appliances")return this.saveLoads(form)
   if(form.id==="defaults")return this.saveDefaults(form)
   const values=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,Number(v)]))
@@ -1483,7 +1551,7 @@ class HeatShiftPanel extends HTMLElement{
     const spend=on&&total!=null?`<small>Heating today <b>${eur(total)}</b> · ${reporting.length}/${zones.length} rooms · ${num(coverage,0,"%+ priced")}</small>`:""
     this.root.innerHTML=header+(this.r.household?this.householdBar():"")+this.savingStrip(this.r.savings)+
        `<div class="row room-label"><h3>Rooms</h3>${spend}<a href="${add}">＋ Room</a></div>`+
-       this.glance()+this.homeElectricity()+"</main>"
+       this.glance()+this.observationCard()+this.homeElectricity()+"</main>"
     this.savedMode=""
     for(const bar of this.root.querySelectorAll(".hour")){
       bar.onfocus=bar.onpointerenter=bar.onclick=()=>bar.closest(".home-day").querySelector(".inspect").textContent=bar.title

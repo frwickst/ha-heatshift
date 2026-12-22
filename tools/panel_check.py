@@ -119,6 +119,7 @@ def run(folder):
             plan=dict(mode="auto", follow=False, start=None, end=None, lead=0), occupied=True
         ),
         appliances=[],
+        observations=dict(config={}, latest=None),
         defaults=PREFERENCES,
         factory=PREFERENCES,
         limits=LIMITS,
@@ -218,6 +219,9 @@ def run(folder):
           }
           for(const [entity_id,attributes] of [
             ["climate.sauna",{friendly_name:"Sauna"}],["switch.stove",{friendly_name:"Stove"}],
+            ["sensor.wall",{unit_of_measurement:"°C",friendly_name:"Long fireplace name in the living room"}],
+            ["sensor.reference",{unit_of_measurement:"°C"}],
+            ["sensor.pumps",{unit_of_measurement:"kWh",state_class:"total_increasing"}],
             ["sensor.power",{unit_of_measurement:"W",friendly_name:"House meter"}],
             ["sensor.charger",{unit_of_measurement:"kW"}],["sensor.next_charge",{device_class:"timestamp"}],
             ["sensor.price",{raw_today:[{}]}],["weather.home",{temperature_unit:"°C"}]
@@ -232,6 +236,11 @@ def run(folder):
             }
             if(msg.type==="heatshift/presence"){window.stay=msg;return true}
             if(msg.type==="heatshift/master"){window.gate=msg.enabled;return msg.enabled}
+            if(msg.type==="heatshift/observations"){
+              window.observed=msg
+              return r.observations={config:msg.config,latest:{at:r.now,samples:4,values:{hearth:{value:27},room:{value:20},ac_energy:{value:230},ac_power:{value:430}},
+                fire:{phase:"likely",since:r.now-300},meters:{ac_energy:{kwh:2.41,through:r.now,cost:.26,minutes:120}}}}
+            }
             if(msg.type==="heatshift/appliances"){r.appliances=msg.items;window.loads=msg.items;return true}
             if(msg.type==="heatshift/defaults"){r.defaults=msg.settings;return true}
             let selected=r.histories[msg.zone]?msg.zone:r.selected
@@ -421,6 +430,20 @@ def run(folder):
             page.get_by_text("Cancel", exact=True).click()
         assert page.locator(".sources").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
         assert page.locator("main").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        observe = page.locator("#observe")
+        observe.locator("summary").first.click()
+        chosen = dict(
+            hearth="sensor.wall",
+            room="sensor.reference",
+            ac_energy="sensor.pumps",
+            ac_power="sensor.power",
+        )
+        for key, eid in chosen.items():
+            observe.locator(f"[name={key}]").select_option(eid)
+        assert observe.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        observe.locator(".primary").click()
+        observe.get_by_text("Saved · Sampling starts when HeatShift is on").wait_for()
+        assert page.evaluate("window.observed.config") == chosen
         page.locator("#appliances summary").click()
         load = page.locator("#appliances fieldset").first
         load.locator("[name=meter]").select_option("sensor.charger")
@@ -445,6 +468,8 @@ def run(folder):
         page.once("dialog", lambda dialog: dialog.accept())
         toggle.click()
         page.locator("[role=switch][aria-checked=true]").wait_for()
+        page.locator(".observed").get_by_text("Likely fire").wait_for()
+        assert "2.41 kWh" in page.locator(".observed").inner_text()
         for mode in ("home", "away", "auto", "vacation"):
             page.locator(f"[data-action=stay-{mode}]").click()
             form = page.locator("#stay")
@@ -475,7 +500,7 @@ def run(folder):
         for width in [1440, 1024, 768, 390, 320]:
             page.set_viewport_size(dict(width=width, height=920))
             page.locator(".roomtile").first.wait_for()
-            for selector in (".housebar", ".glance", ".staytabs"):
+            for selector in (".housebar", ".glance", ".staytabs", ".observed"):
                 assert page.locator(selector).evaluate("el=>el.scrollWidth<=el.clientWidth+1")
             if width in (1440, 390):
                 page.evaluate("""() => {

@@ -197,6 +197,18 @@ Under **Room settings → Heating pauses**, set the maximum duration in 15-minut
 
 While paused, Home Assistant checks the device each minute and attempts early restoration on missing inputs, changed prices, temperature limits or continued heat demand. Manual mode changes disarm control. The journal keeps a pending restoration across a restart. Confirm restoration on the device before deleting a zone or changing its inputs.
 
+## Heating observations
+
+Choose **Settings → Sources → Heating observations**. The **Other heating** card on the Rooms page shows current readings and daily metered totals. Saving these sources gives HeatShift read access only. They never enter floor control, model training, savings, or the heating forecast. Leave **External heat** unchanged if you only want to observe a fireplace.
+
+- **Fireplace** uses two Celsius sensors. A rise of at least 1.5°C within an hour and a reading at least 2°C above the room suggest a fire. A drop of 1°C from the peak indicates cooling. The episode ends when the difference from the room falls to 1°C or less. Readings older than three hours give an unknown status. Missing samples for over ten minutes break continuity. A hot fireplace at startup needs a fresh rise to qualify. This temperature estimate cannot confirm combustion or serve as a safety alarm.
+- **Heat pumps** can share one energy counter and one power sensor. Add up to two climate entities and their independent room sensors. HeatShift records each operating mode, setpoint, reported temperature and fan setting when available. It keeps electricity use combined.
+- **Radiators** can have separate energy counters, climate entities and room thermometers for up to six rooms. A heat setting alone does not establish that the element is drawing power.
+
+When the master is enabled, HeatShift samples every five minutes and imports completed five-minute energy changes from Recorder, starting with the current local day. Use Wh or kWh counters with total or total-increasing statistics. Delayed reports can shift usage between price intervals. The card shows the duration covered by statistics. Costs use the household price plus variable fee at the time of each interval and stay blank when prices are missing. These readings are already part of whole-home electricity.
+
+The local file `.storage/heatshift_observations.sqlite` retains up to 90 days during collection. Clearing the selections stops sampling. Removing the last zone deletes the file. Administrators can query `heatshift/observation_history` via Home Assistant WebSocket with `days` from 1 to 7 and an optional exclusive `until` in Unix seconds. Rows match the current source selection and include readings, observation timestamps, fireplace estimates, outdoor temperature, price in c/kWh and available interval energy and cost in kWh and euros.
+
 ## External heat
 
 For a floor warmed by a nearby sauna, or a room with a stove, turn off automatic

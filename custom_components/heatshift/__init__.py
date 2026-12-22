@@ -25,6 +25,12 @@ async def async_setup(hass, config):
         await capture_predictions(hass, house(hass), master(hass), when)
 
     async_track_utc_time_change(hass, capture, minute=55, second=30)
+
+    async def observe(when):
+        shared = house(hass)
+        await shared.observations.capture(shared, master(hass))
+
+    async_track_utc_time_change(hass, observe, minute=list(range(0, 60, 5)), second=40)
     await setup_panel(hass)
     return True
 
@@ -65,6 +71,10 @@ async def async_remove_entry(hass, entry):
             shared.presence = presence.automatic()
             shared.mode_defaults = presence.MODE_DEFAULTS.copy()
             shared.values = None
+        async with shared.observations.lock:
+            shared.observations.config = {}
+            shared.observations.latest = None
+            await hass.async_add_executor_job(shared.observations.db.remove)
         async with shared.prediction_lock:
             await shared.prediction_store.async_remove()
             shared.predictions = None

@@ -34,6 +34,7 @@ RUNTIME = [
     "learning.py",
     "control.py",
     "observer.py",
+    "observations.py",
     "relay.py",
     "panel.py",
     "static/heating-panel.js",
