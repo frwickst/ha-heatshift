@@ -320,6 +320,38 @@ const shared={
  weather:["Weather","Select a weather provider in °C. Zones with their own outdoor thermometer keep using it for measurements."],
  price:["Electricity price","Select a price sensor with timestamped prices for today or tomorrow, such as Nord Pool."]
 }
+// Keep Home Assistant's panel path, unrelated parameters and history state intact.
+// Only display choices belong in links. Opening a link must never submit a form.
+const routeKeys=["room","view","days","metric","settings","savings","until","date","dialog"]
+function pageURL(page){
+ const url=new URL(location.href)
+ for(const key of routeKeys){
+   url.searchParams.delete(key)
+   if(page[key])url.searchParams.set(key,page[key])
+ }
+ return url.href
+}
+function readPage(){
+ const q=new URLSearchParams(location.search),page={}
+ const room=q.get("room"),metric=q.get("metric"),pane=q.get("settings"),dialog=q.get("dialog")
+ if(room&&room.length<=128){
+   page.room=room
+   if(q.get("view")==="forecast")page.view="forecast"
+   if(["7","30"].includes(q.get("days")))page.days=Number(q.get("days"))
+   if(Object.hasOwn(labels,metric)&&metric!=="probe")page.metric=metric
+ }
+ if(["modes","heating","sources"].includes(pane))page.settings=pane
+ else if(["7","30"].includes(q.get("savings"))){
+   page.savings=Number(q.get("savings"))
+   for(const k of ["until","date"])if(/^\d{4}-\d{2}-\d{2}$/.test(q.get(k)))page[k]=q.get(k)
+   return page
+ }
+ if((dialog==="tune"&&page.room&&!page.settings)||
+    (page.settings==="sources"&&/^source-(price|load|weather)$/.test(dialog))||
+    ((!page.room&&!page.settings||page.settings==="modes")&&/^stay-(home|away|auto|vacation)$/.test(dialog)))page.dialog=dialog
+ return page
+}
+
 class HeatShiftPanel extends HTMLElement{
  constructor(){
   super()
@@ -328,22 +360,157 @@ class HeatShiftPanel extends HTMLElement{
   this.days=1
   this.metric="probe"
   this.seq=0
+  this.positions=new Map()
+  this.onLocation=()=>{
+    if(!this.h||location.pathname!==this.panelPath||location.href===this.lastURL)return
+    clearTimeout(this.filterTimer)
+    if(!this.canLeave()){
+      // popstate fires after traversal. Undo it without replacing the form or its draft.
+      const offset=this.position-(history.state?.heatshift?.index||0)
+      if(offset)history.go(offset)
+      else history.replaceState(history.state,"",this.lastURL)
+      return
+    }
+    this.restorePage()
+  }
   this.root=this.shadowRoot
   this.root.addEventListener("click",e=>this.clickAction(e.target.closest("button")?.dataset.action))
   this.root.addEventListener("change",e=>{
     if(e.target.id==="savings")this.root.querySelector("#bands").open=e.target.checked
-    if(e.target.id==="metric"){this.metric=e.target.value;this.chart()}
+    if(e.target.id==="metric"){
+      this.metric=e.target.value
+      this.filter({metric:this.metric==="probe"?null:this.metric})
+      this.chart()
+    }
   })
   this.root.addEventListener("submit",e=>this.save(e))
+  this.root.addEventListener("cancel",e=>{
+    if(e.target.matches("dialog")&&this.page.dialog&&!e.target.inert){
+      e.preventDefault()
+      this.clickAction("close")
+    }
+  },true)
   this.observer=new ResizeObserver(()=>this.chart())
  }
  connectedCallback(){
+   this.panelPath=location.pathname
+   window.addEventListener("popstate",this.onLocation)
+   window.addEventListener("location-changed",this.onLocation)
    this.observer.observe(this)
    this.timer=setInterval(()=>this.refresh(),60000)
-   if(this.h&&!this.dirty){if(this.book)this.readBook();else this.load(this.zone?.id)}
+   if(this.h&&(!this.dirty||this.lastURL!==location.href))this.restorePage()
  }
- disconnectedCallback(){clearInterval(this.timer);this.observer.disconnect();this.seq++}
- set hass(v){const init=!this.h;this.h=v;if(init&&this.isConnected)this.load()
+ disconnectedCallback(){
+   window.removeEventListener("popstate",this.onLocation)
+   window.removeEventListener("location-changed",this.onLocation)
+   clearInterval(this.timer)
+   clearTimeout(this.filterTimer)
+   this.observer.disconnect()
+   this.seq++
+ }
+ canLeave(){
+   return !this.dirty||window.confirm("Discard unsaved changes?")
+ }
+ // Coalesce rapid selector changes and arrow-key repeats on Safari.
+ filter(changes,repeat=false){
+   const now=performance.now()
+   this.page={...this.page,...changes}
+   clearTimeout(this.filterTimer)
+   const update=()=>this.writePage(this.page,true)
+   if(repeat||now-this.lastFilter<180)this.filterTimer=setTimeout(update,180)
+   else update()
+   this.lastFilter=now
+ }
+ writePage(page,replace=false){
+   clearTimeout(this.filterTimer)
+   const url=pageURL(page)
+   if(replace&&url===location.href)return
+   const prev=history.state?.heatshift||{index:0}
+   const state={...history.state}
+   if(!replace){
+     this.positions.set(prev.index,this.scrollTop)
+     const next={index:prev.index+1}
+     if(page.room)next.home=this.page.room?prev.home:this.page.settings?undefined:prev.index
+     if(page.settings)next.parent=this.page.settings?prev.parent:prev.index
+     if(page.savings)next.parent=prev.index
+     if(page.dialog){
+       next.dismiss=prev.index
+       next.fromSettings=!!this.page.settings
+     }
+     state.heatshift=next
+   }
+   history[replace?"replaceState":"pushState"](state,"",url)
+   this.page=page
+   this.lastURL=location.href
+   this.position=state.heatshift?.index||0
+ }
+ go(page,top=0){
+   if(pageURL(page)===location.href||!this.canLeave())return
+   this.writePage(this.page,true)
+   this.writePage(page)
+   return this.applyPage(top)
+ }
+ up(key,page,reload=false){
+   if(!this.canLeave())return
+   this.dirty=false
+   const entry=history.state?.heatshift
+   // A bookmark has no in-panel parent. Never go back into another HA panel.
+   if(entry?.[key]<entry?.index)return history.go(entry[key]-entry.index)
+   this.writePage(page,true)
+   return this.applyPage(0,reload)
+ }
+ savedDialog(){
+   if(history.state?.heatshift?.fromSettings&&!this.preferences){
+     // Editing a room from the settings table lands on that room after saving.
+     this.writePage({...this.page,dialog:null},true)
+     return this.applyPage(0,true)
+   }
+   return this.up("dismiss",{...this.page,dialog:null},true)
+ }
+ restorePage(){
+   clearTimeout(this.filterTimer)
+   this.lastURL=location.href
+   this.position=history.state?.heatshift?.index||0
+   this.page=readPage()
+   return this.applyPage(this.positions.get(this.position)||0,true)
+ }
+ async applyPage(top,reload=false){
+   const p=this.page,previous=this.zone?.id,wasBook=this.book
+   const needsData=reload||!this.r||p.room!==(this.room?previous:undefined)||(p.days||1)!==this.days
+   this.seq++
+   this.dirty=false
+   this.room=!!p.room
+   this.future=p.view==="forecast"
+   this.days=p.days||1
+   this.metric=p.metric||"probe"
+   if(this.future&&this.metric==="plan_cost")this.metric="cost"
+   this.chartAt=null
+   this.preferences=!!p.settings
+   this.pane=p.settings
+   this.book=p.savings?{days:p.savings,room:p.room,until:p.until,selected:p.date}:null
+   if(needsData)await this.load(p.room)
+   else if(this.book)await this.readBook()
+   else this.render()
+   if(p!==this.page||!this.isConnected||!this.r)return
+   this.scrollTop=top
+   if(this.justTuned){
+     const notice=this.root.querySelector("#notice")
+     if(notice&&this.justTuned===p.room)notice.textContent="Zone settings saved."
+     this.justTuned=null
+   }
+   if(p.dialog){
+     if(p.dialog==="tune")this.root.querySelector("dialog")?.showModal()
+     else if(p.dialog.startsWith("stay-")&&this.r.household)this.showStay(p.dialog.slice(5))
+     else if(p.dialog.startsWith("source-")&&this.r.sources)this.pickSource(p.dialog.slice(7))
+   }else if(!this.book){
+     const focus=this.preferences?this.root.querySelector('[data-action="prefs-'+this.pane+'"]'):
+       wasBook?this.root.querySelector("[data-action=book-open]"):
+       this.room?this.root.querySelector(".room-heading"):
+       [...this.root.querySelectorAll(".roomtile")].find(t=>t.dataset.action==="room-"+previous)
+     focus?.focus({preventScroll:true})
+   }
+ }
+ set hass(v){const init=!this.h;this.h=v;if(init&&this.isConnected)this.restorePage()
    if(!init&&this.r?.enabled){
      for(const el of this.root.querySelectorAll("[data-relay]")){
        const st=v.states?.[el.dataset.relay]
@@ -396,7 +563,12 @@ class HeatShiftPanel extends HTMLElement{
     const restore=background?this.remember():null
     this.r=r
     this.zone=r.zones.find(z=>z.id===r.selected)
-    if(this.room&&this.zone?.id!==id)this.room=false
+    if(this.room&&this.zone?.id!==id){
+      this.writePage({},true)
+      this.room=this.preferences=false
+      this.book=null
+    }
+    if(this.book)return this.readBook()
     this.render()
     restore?.()
   }catch(err){
@@ -460,61 +632,15 @@ class HeatShiftPanel extends HTMLElement{
    if(a==="guide-start"||a==="guide-stop")return this.guided(a==="guide-start")
    if(a==="master")return this.toggleMaster()
    if(!a)return
-   if(a==="discard-modes"){this.dirty=false;this.savedModes=false;a="prefs-modes"}
-   if(a.startsWith("prefs-")){
-     if(this.dirty&&!window.confirm("Discard unsaved changes?"))return
-     this.seq++
-     this.dirty=false
-     this.pane=a.slice(6)
-     this.scrollTop=0
-     this.render()
-     this.root.querySelector(`[data-action="${a}"]`)?.focus({preventScroll:true})
-     return
-   }
-   if(a.startsWith("stay-"))return this.showStay(a.slice(5))
-   if(a==="rooms"){
-     const selected=this.zone?.id
-     this.room=false
-     this.chartAt=null
-     this.days=1
-     return this.load().then(()=>{
-       this.scrollTop=this.homeScroll||0
-       const tile=[...this.root.querySelectorAll(".roomtile")].find(t=>t.dataset.action==="room-"+selected)
-       tile?.focus({preventScroll:true})
-     })
-   }
-   if(a.startsWith("room-")){
-     this.homeScroll=this.scrollTop
-     this.room=true
-     this.days=1
-     this.future=false
-     this.chartAt=null
-     this.metric="probe"
-     return this.load(a.slice(5)).then(()=>{
-       this.scrollTop=0
-       this.root.querySelector(".room-heading")?.focus({preventScroll:true})
-     })
-   }
+   if(a==="discard-modes"){this.dirty=false;this.savedModes=false;return this.render()}
+   if(a.startsWith("prefs-"))return this.go({...this.page,settings:a.slice(6)})
+   if(a.startsWith("stay-")||a.startsWith("source-")||a==="tune")return this.go({...this.page,dialog:a},this.scrollTop)
+   if(a==="rooms")return this.up("home",{})
+   if(a.startsWith("room-"))return this.go({room:a.slice(5)})
    if(a.startsWith("book-"))return this.bookAction(a.slice(5))
-   if(a==="settings"||a==="back"||a.startsWith("edit-")){
-     if(this.dirty&&!window.confirm("Discard unsaved household changes?"))return
-     this.seq++
-     this.dirty=false
-     if(a==="settings"){this.savedModes=false;this.beforeSettings=this.scrollTop;this.pane=this.r.mode_defaults?"modes":"heating"}
-     this.preferences=a==="settings"
-     if(a.startsWith("edit-")){
-       this.room=true
-       this.chartAt=null
-       this.days=1
-       this.future=false
-     }
-     this.scrollTop=0
-     if(this.preferences)return this.render()
-     return this.load(a.startsWith("edit-")?a.slice(5):this.zone?.id).then(()=>{
-       if(a.startsWith("edit-"))this.root.querySelector("dialog")?.showModal()
-       else this.scrollTop=this.beforeSettings||0
-     })
-   }
+   if(a==="settings")return this.go({...this.page,settings:this.r.mode_defaults?"modes":"heating"})
+   if(a==="back")return this.up("parent",{...this.page,settings:null})
+   if(a.startsWith("edit-"))return this.go({room:a.slice(5),dialog:"tune"})
    if(a==="factory"||a==="inherit"){
      const form=this.root.querySelector(a==="factory"?"#defaults":"dialog form")
      for(const [key,value] of Object.entries(a==="factory"?this.r.factory:this.r.defaults)){
@@ -526,13 +652,18 @@ class HeatShiftPanel extends HTMLElement{
      form.dispatchEvent(new Event("input"))
      return
    }
-   if(a.startsWith("source-"))return this.pickSource(a.slice(7))
    if(a==="menu")this.dispatchEvent(new CustomEvent("hass-toggle-menu",{bubbles:true,composed:true}))
-   if(a==="retry")this.load(this.zone?.id)
-   if(a==="tune"){this.seq++;this.root.querySelector("dialog").showModal()}
-   if(a==="close")this.root.querySelector("dialog").close()
-   if(a==="future"||a==="past"){this.chartAt=null;this.future=a==="future";if(this.metric==="plan_cost")this.metric="cost";this.render()}
-   if(a.startsWith("days-")){this.chartAt=null;this.days=Number(a.slice(5));this.load(this.zone.id)}
+   if(a==="retry")return this.restorePage()
+   if(a==="close")return this.up("dismiss",{...this.page,dialog:null})
+   if(a==="future"||a==="past"){
+     const metric=a==="future"&&this.metric==="plan_cost"?"cost":this.page.metric
+     return this.go({...this.page,view:a==="future"?"forecast":null,metric},this.scrollTop)
+   }
+   if(a.startsWith("days-")){
+     const days=Number(a.slice(5))
+     this.writePage({...this.page,days:days===1?null:days},true)
+     return this.applyPage(this.scrollTop)
+   }
  }
  loadSettings(){
    if(!this.r.appliances)return ""
@@ -788,26 +919,17 @@ class HeatShiftPanel extends HTMLElement{
    const v=z.savings?.today?.difference
    return `<button class="room-saving" data-action="book-open" aria-label="Savings history for ${html(z.name)}">${figure(v<0?"Extra today":"Saved today",v==null?"—":cash(Math.abs(v)),"Est. · History ›",tone(v))}</button>`
  }
- async bookAction(action){
-   if(action==="open"){
-     this.book={days:7,top:this.scrollTop,room:this.room?this.zone.id:null}
-     this.scrollTop=0
-     return this.readBook()
-   }
+ async bookAction(action,keyboard=false){
+   if(action==="open")return this.go({...this.page,savings:7})
    const b=this.book
    if(!b)return
-   if(action==="back"){
-     this.book=null
-     await this.load(this.zone?.id)
-     this.scrollTop=b.top
-     this.root.querySelector("[data-action=book-open]")?.focus({preventScroll:true})
-     return
-   }
+   if(action==="back")return this.up("parent",{...this.page,savings:null,date:null,until:null})
    if(action==="retry")return this.readBook()
    if(action==="7"||action==="30"||action==="earlier"||action==="later"){
      b.until=b.report?.[action]||undefined
      if(action==="7"||action==="30")b.days=Number(action)
      if(b.until===b.report?.today)b.until=undefined
+     this.writePage({...this.page,savings:b.days,until:b.until,date:null},true)
      b.selected=null
      this.scrollTop=0
      return this.readBook()
@@ -818,6 +940,7 @@ class HeatShiftPanel extends HTMLElement{
    const position=action==="previous"?index-1:action==="next"?index+1:days.findIndex(d=>d.date===action)
    if(!days[position])return
    b.selected=days[position].date
+   this.filter({date:b.selected},keyboard)
    this.paintBook()
    const step=this.root.querySelector(`[data-action="book-${action}"]`)
    const focus=step&&!step.disabled?step:this.root.querySelector(".day-bars [aria-pressed=true]")
@@ -912,11 +1035,11 @@ class HeatShiftPanel extends HTMLElement{
    this.root.querySelector(".day-bars").onkeydown=e=>{
      if(e.key==="Home"||e.key==="End"){
        e.preventDefault()
-       this.bookAction(points.at(e.key==="End"?-1:0).date)
+       this.bookAction(points.at(e.key==="End"?-1:0).date,true)
      }else if(e.key==="ArrowLeft"||e.key==="ArrowRight"){
        e.preventDefault()
        const d=points[i+(e.key==="ArrowRight"?1:-1)]
-       if(d)this.bookAction(d.date)
+       if(d)this.bookAction(d.date,true)
      }
    }
  }
@@ -990,7 +1113,7 @@ class HeatShiftPanel extends HTMLElement{
      }
      smart.onchange()
    }
-   dialog.querySelectorAll(".dismiss").forEach(el=>el.onclick=()=>dialog.close())
+   dialog.querySelectorAll(".dismiss").forEach(el=>el.onclick=()=>this.clickAction("close"))
    dialog.onclose=()=>dialog.remove()
    dialog.querySelector("form").onsubmit=async e=>{
      e.stopPropagation()
@@ -1002,12 +1125,10 @@ class HeatShiftPanel extends HTMLElement{
      form.querySelector(".primary").disabled=true
      try{
        await this.h.callWS({type:"heatshift/presence",previous:p,settings,mode_defaults:this.r.mode_defaults})
+       if(!dialog.isConnected)return
        dialog.close()
-       this.preferences=false
-       this.room=false
-       this.scrollTop=0
-       this.savedMode=this.r.enabled?"Saved · Forecast refreshes within 5 minutes. Targets are reviewed every quarter hour.":"Saved · HeatShift remains off."
-       await this.load(this.zone?.id)
+       if(!this.preferences)this.savedMode=this.r.enabled?"Saved · Forecast refreshes within 5 minutes. Targets are reviewed every quarter hour.":"Saved · HeatShift remains off."
+       this.savedDialog()
      }catch(err){
        form.querySelector("[role=alert]").textContent=err.message||"Unable to save. Please retry."
        form.querySelector(".primary").disabled=false
@@ -1175,15 +1296,16 @@ class HeatShiftPanel extends HTMLElement{
      list.querySelector('[aria-pressed=true]')?.setAttribute("aria-pressed","false")
      b.setAttribute("aria-pressed","true")
    }
-   picker.querySelector(".row button").onclick=()=>picker.close()
+   picker.querySelector(".row button").onclick=()=>this.clickAction("close")
    picker.onclose=()=>picker.remove()
    save.onclick=async()=>{
      picker.inert=true
      picker.oncancel=e=>e.preventDefault()
      try{
        await this.h.callWS({type:"heatshift/source",key,entity_id:chosen,previous})
+       if(!picker.isConnected)return
        picker.close()
-       await this.load(this.zone?.id)
+       this.savedDialog()
      }catch(err){
        picker.inert=false
        picker.oncancel=null
@@ -1245,9 +1367,9 @@ class HeatShiftPanel extends HTMLElement{
       external_drying:Boolean(form.querySelector("#heat-source").value&&form.querySelector("#heat-drying")?.checked)
     }}:{}
     await this.h.callWS({type:"heatshift/tune",zone:this.zone.id,...ext,...(this.zone.room_sensor?{air_on_change:form.querySelector("#air-on-change").checked,room_sensor:this.zone.room_sensor}:{}),settings:values,original:this.zone.settings,savings:form.querySelector("#savings").checked,original_mode:this.zone.mode})
-    await this.load(this.zone.id)
-    const msg=this.root.querySelector("#notice")
-    if(msg)msg.textContent="Zone settings saved."
+    if(!form.isConnected)return
+    this.justTuned=this.zone.id
+    this.savedDialog()
   }catch(err){
     form.querySelector("#err").textContent=err.message||"Unable to save. Try again."
     form.querySelector(".primary").disabled=false

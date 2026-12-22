@@ -8,6 +8,99 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 
+def check_navigation(page, url, script, setup):
+    def action(name):
+        return page.locator(f'[data-action="{name}"]')
+
+    def visit(link):
+        page.goto(link)
+        page.add_script_tag(content=script)
+        page.evaluate(*setup)
+
+    page.evaluate("history.replaceState({from:'/dashboard'}, '', '?keep=1')")
+    page.locator(".roomtile").first.click()
+    page.locator("#plot svg").wait_for()
+    room = page.url
+    assert "room=" in room and "keep=1" in room
+    assert page.evaluate("history.state.from") == "/dashboard"
+    action("days-7").click()
+    week = page.url
+    assert "days=7" in week
+    action("future").click()
+    page.locator("#metric").select_option("price")
+    page.wait_for_url("**metric=price")
+    forecast = page.url
+    assert "view=forecast" in forecast and "metric=price" in forecast
+    action("future").click()
+    page.go_back()
+    page.wait_for_url(week)
+    assert action("days-7").get_attribute("aria-pressed") == "true"
+    page.go_forward()
+    page.wait_for_url(forecast)
+    assert page.locator("#metric").input_value() == "price"
+    action("settings").click()
+    modes = page.url
+    action("prefs-sources").click()
+    sources = page.url
+    action("source-load").click()
+    page.locator("#picker").wait_for()
+    page.go_back()
+    page.wait_for_url(sources)
+    page.locator("#picker").wait_for(state="hidden")
+    page.go_back()
+    page.wait_for_url(modes)
+    field = page.locator("#mode-preferences [name=away_hours]")
+    field.select_option("2")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    page.go_back()
+    page.wait_for_url(modes)
+    assert field.input_value() == "2"
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.go_back()
+    page.wait_for_url(forecast)
+    action("tune").click()
+    page.locator("dialog[open]").wait_for()
+    page.keyboard.press("Escape")
+    page.wait_for_url(forecast)
+    page.locator("dialog[open]").wait_for(state="hidden")
+    action("book-open").click()
+    action("book-30").click()
+    action("book-earlier").click()
+    selected = page.locator(".day-bars button").nth(2)
+    selected.click()
+    page.wait_for_url("**date=20*")
+    link = page.url
+    assert "savings=30" in link and "until=" in link and "date=" in link
+    page.reload()
+    page.add_script_tag(content=script)
+    page.evaluate(*setup)
+    selected.wait_for()
+    assert selected.get_attribute("aria-pressed") == "true"
+    assert page.evaluate("window.bookQuery.zone") == setup[1]["zones"][0]["id"]
+    page.go_back()
+    page.wait_for_url(forecast)
+    page.go_back()
+    page.wait_for_url(week)
+    page.go_back()
+    page.wait_for_url(url + "?keep=1")
+    page.locator(".roomtile").first.wait_for()
+    visit(forecast)
+    assert page.locator("#metric").input_value() == "price"
+    assert action("future").get_attribute("aria-pressed") == "true"
+    action("rooms").click()
+    page.wait_for_url(url + "?keep=1")
+    visit(url + "?dialog=stay-vacation")
+    page.locator(".staydialog").wait_for()
+    assert page.evaluate("window.stay===undefined && window.gate===undefined")
+    page.locator(".dismiss").first.click()
+    page.wait_for_url(url)
+    visit(url + "?room=removed&dialog=tune")
+    page.locator(".roomtile").first.wait_for()
+    assert page.url == url
+    assert not page.locator("dialog[open]").count()
+    print("Navigation, deep links, unsaved settings and removed zones ok")
+
+
 def run(folder):
     script = Path("custom_components/heatshift/static/heating-panel.js").read_text()
     fixture = json.loads((folder / "fixture14.json").read_text())
@@ -87,18 +180,25 @@ def run(folder):
                 for p in h["points"][:2]:
                     p.update(static_cost=1.1, plan_cost=1.0)
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(
-            executable_path=os.getenv("BROWSER_BIN"), args=["--disable-background-networking"]
-        )
-        page = browser.new_page(offline=True)
+        engine = getattr(pw, os.getenv("BROWSER_ENGINE", "chromium"))
+        browser = engine.launch(executable_path=os.getenv("BROWSER_BIN"))
+        page = browser.new_page()
+        page.route("**/*", lambda route: route.abort())
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.set_default_timeout(2500)
-        page.set_content(
-            '<body style="margin:0;height:100dvh;background:#101215"><heatshift-panel></heatshift-panel>'
+        # A real same-origin address lets the browser handle Back, Forward and refresh.
+        url = "https://ha.test/heatshift"
+        page.route(
+            url + "**",
+            lambda route: route.fulfill(
+                content_type="text/html",
+                body='<body style="margin:0;height:100dvh;background:#101215"><heatshift-panel></heatshift-panel>',
+            ),
         )
+        page.goto(url)
         page.add_script_tag(content=script)
-        page.evaluate(
+        setup = (
             """r=>{
           r.sources={load:null,weather:"weather.home",price:"sensor.price"}
           const states={}
@@ -134,13 +234,14 @@ def run(folder):
             if(msg.type==="heatshift/master"){window.gate=msg.enabled;return msg.enabled}
             if(msg.type==="heatshift/appliances"){r.appliances=msg.items;window.loads=msg.items;return true}
             if(msg.type==="heatshift/defaults"){r.defaults=msg.settings;return true}
-            let selected=msg.zone||r.selected
+            let selected=r.histories[msg.zone]?msg.zone:r.selected
             if(msg.settings){window.airMode=msg.air_on_change;window.tuned=msg.external;r.zones.find(z=>z.id===selected).settings=msg.settings;return true}
             return {...r,enabled:!!window.gate,selected,history:r.histories[selected][msg.days]}
           }}
         }""",
             fixture,
         )
+        page.evaluate(*setup)
         page.set_viewport_size(dict(width=320, height=800))
         toggle = page.get_by_role("switch", name="Enable HeatShift")
         assert toggle.get_attribute("aria-checked") == "false"
@@ -514,6 +615,7 @@ def run(folder):
         page.locator("[data-action=rooms]").click()
         toggle.click()
         page.locator("[role=switch][aria-checked=false]").wait_for()
+        check_navigation(page, url, script, setup)
         assert not errors, errors
         browser.close()
 

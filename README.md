@@ -12,6 +12,12 @@ A local Home Assistant custom integration for price-aware heating. Each thermost
 4. Open **HeatShift → Settings → Sources** in the sidebar. Under **Shared by all zones**, review **Main power**, **Weather** and **Electricity price**. Each opens its own searchable picker. You can save one without changing the others, even with HeatShift off.
 5. Add the remaining thermostats. They automatically use the shared sources. Keep **Allow manual arming** and **Permit timed HVAC Off in Savings** off. You can finish setting up every zone with HeatShift off.
 
+### Navigation and bookmarks
+
+Use Back and Forward to move between the overview, rooms, forecasts, savings, settings tabs and dialogs. Copy the address bar to bookmark the current view. For example, `/heatshift?settings=sources` opens shared sources and `/heatshift?savings=30` opens 30 days of household savings. Room links use the zone’s stable Home Assistant entry ID. Changing a graph metric, date or time range updates the current link without adding extra Back steps.
+
+Opening a link never applies a mode or saves a setting. Draft form values stay out of URLs. A link to a removed room returns to the overview.
+
 ### Master switch
 
 **HeatShift starts off on first install.** Open **HeatShift** in the administrator sidebar to see the master switch and configured zones. While off, HeatShift stops background observation and control. Opening the panel still shows a read-only simulation without saving samples, training the running controller or sending new heating commands. Home Assistant restarts, updates and integration reloads preserve the master switch and each zone’s automatic control selection.
