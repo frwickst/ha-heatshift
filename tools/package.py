@@ -19,6 +19,7 @@ RUNTIME = [
     "external.py",
     "inputs.py",
     "planner.py",
+    "presence.py",
     "tariff.py",
     "savings.py",
     "cooling.py",

@@ -18,6 +18,31 @@ A local Home Assistant custom integration for price-aware heating. Each thermost
 
 Turning on the master starts observation. It never arms a thermostat. Each zone still requires an active profile, separate permission and explicit arming. Turning off the master clears all automatic control selections, including zones still waiting to resume. An owned pause or setpoint from earlier operation may still need to be restored, including after a restart. Manual target changes take priority.
 
+### Household modes
+
+Open **HeatShift → Household**. The room cards show what each thermostat measures, the active target and the next planned change when available. Choose a room to inspect its history and forecast.
+
+| Mode | When to use it |
+| --- | --- |
+| Auto | Keep existing room settings. Optionally follow Home Assistant’s `zone.home` for rooms without their own presence sensor. An unknown count leaves normal heating in place. |
+| Home | Keep the usual schedule for guests even when everyone tracked has left. |
+| Away | Apply each room’s configured away reduction. Choose 2, 4, 8 or 24 hours, or keep it until you switch back. Home supports the same durations. |
+| Vacation | Enter a departure and return in the Home Assistant time zone. Leave departure blank to start now. Choose 0–24 hours of normal heating before the return. The default is two hours. |
+
+Household presence is off by default. Only enable it if Home Assistant tracks everyone. HeatShift waits for the home zone to stay empty for 30 minutes by default. Choose 0, 15, 30, 60 or 120 minutes in **Auto**. A return clears the delay. The delay applies only to automatic absence inferred from `zone.home`.
+
+Select **Auto** to cancel a trip or end an override early. Saving a different household mode replaces the previous one. There is one trip at a time. Timed overrides count from the next quarter hour. Vacation dates use quarter-hour boundaries. Ambiguous or skipped local times at clock changes are rejected. The schedule survives a restart and expires even if Home Assistant was offline at the end.
+
+The return lead restores the usual schedule. Actual temperature on arrival depends on heating capacity and existing limits. Once the trip ends, Auto reads current presence again. Home keeps night settings. An explicit per-zone Away profile stays Away. The master switch, zone permissions, manual overrides, guided learning, price plans, drying and thermostat limits remain in force. Saving a mode never arms a zone. Live forecasts refresh on the next five-minute cycle, with control decisions at quarter hours. Check the Status sensor’s `household_mode` and `away` attributes and the Recommended target schedule’s `away` field.
+
+### Smart return
+
+Enable **Smart return** in Vacation and choose how early a room may resume heating (1–24 hours). For example, with a return at 18:00 and a four-hour window, the usual schedule can resume from 14:00. Slow zones can take the whole window. Faster zones can wait if the predicted cost is lower. The return period uses normal targets, including your night settings. HeatShift avoids discretionary price cuts and boosts during that period. It still respects operating limits and existing holds.
+
+The controller compares later quarter-hour starts with using the entire window. It checks the optimized plan again, allowing for four hours of catch-up after the forecast. At arrival, the probe must be predicted to reach at least the scheduled target minus 0.15°C to justify delaying. At arrival and the forecast end, the prediction must also be within 0.15°C below the full-window probe estimate and 0.1°C below its air estimate when available. These are model comparisons. Actual temperatures can differ. The full window is used when power calibration or prices through arrival are missing. Zones still learning or blocked by missing inputs keep their existing safeguards. Once a controlled zone enters return heating, a later price change cannot put it back into vacation setback for that trip.
+
+**Thermostat plan** shows the planned start and expected arrival temperatures when available. The Recommended target sensor exposes `arrival` and per-quarter `returning`. **Recent decisions** summarizes up to eight changes in the last 24 hours, including advisory recommendations. Check the relay history for evidence of actual heating.
+
 ### Room thermometers that report only changes
 
 For a thermometer that sends a value only when the temperature changes, disarm its zone and enable **Tune zone → Room thermometer reports only changes**. HeatShift accepts the last valid reading while Home Assistant reports that sensor as available. An unchanged reading alone cannot distinguish a steady room from a silent device, so use this setting only with reliable availability reporting. Changing the room sensor resets this option. Unknown, unavailable, restored and invalid readings still block control. A full heating pause still requires recent feedback. With history import enabled, HeatShift can also recover training intervals from the current sensors without rewriting energy or cost records.

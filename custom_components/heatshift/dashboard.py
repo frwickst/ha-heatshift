@@ -7,11 +7,11 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from statistics import mean, median
 
-from . import comparison, external
+from . import comparison, external, presence
 from .energy import daily, priced, projection, rating
 from .household import breakdown
 from .inputs import backfill, policy, power, quote_map, read, supports
-from .planner import make_slots, plan
+from .planner import make_slots
 from .runtime import at_night, learn, master
 from .savings import readiness, review_required
 from .thermal import STEP, initial, number
@@ -209,7 +209,7 @@ async def snapshot(hass, owner, key, stamp, func, *args):
         return rows
 
 
-def simulate(cfg, climate, obs, rows, quotes, tz, cal, mode, source=None):
+def simulate(cfg, climate, obs, rows, quotes, tz, cal, mode, source=None, context=None):
     """An ephemeral setpoint simulation, without controller or pause side effects."""
     p = policy(cfg, climate)
     ts = obs.ts
@@ -232,6 +232,7 @@ def simulate(cfg, climate, obs, rows, quotes, tz, cal, mode, source=None):
             for x in slots
         ]
     source = source or external.Source(cfg)
+    slots = presence.apply(slots, context, bool(cfg.get("home")))
     slots = source.slots(slots)
     model, v = learn([r for r in rows if source.allowed(r.ts)], p.rated_w)
     if source.entity:
@@ -267,7 +268,11 @@ def simulate(cfg, climate, obs, rows, quotes, tz, cal, mode, source=None):
         if profile == "savings":
             if reason := readiness(p, model, obs):
                 return dict(data, status=reason)
-        decision = plan(model, state, slots, p, profile, obs.target, 0)
+        slots, decision, arrival = presence.return_plan(
+            model, state, slots, p, profile, obs.target, 0, context
+        )
+        if arrival:
+            data["arrival"] = arrival
         if profile == "savings" and review_required(p, obs, decision):
             return dict(data, status="review room limits")
         data.update(projection(model, state, slots, decision, p, profile))
@@ -340,6 +345,7 @@ async def dashboard(hass, shared, z, now, days, enabled):
                     z.calibration,
                     z.mode,
                     source,
+                    presence.household(hass, shared.presence, now),
                 )
             except Exception:
                 _LOGGER.warning("Unable to simulate a read-only plan", exc_info=True)

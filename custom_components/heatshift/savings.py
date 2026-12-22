@@ -78,13 +78,21 @@ def optimize(m, initial, slots, p, previous, hold):
     avg = sum(rates) / len(rates)
     mean = [x.day_average if x.day_average is not None else avg for x in slots]
     peaks = [
-        shifting and not x.drying and x.price > v + p.peak_margin
+        shifting and not x.drying and not x.returning and x.price > v + p.peak_margin
         for x, v in zip(slots, mean, strict=True)
     ]
     # Only buy extra heat in advance of a more expensive interval.
     charge = [
         shifting
-        and not (x.external or x.away or x.setback or x.guarded or p.no_late_boost and x.hour == 23)
+        and not (
+            x.external
+            or x.returning
+            or x.away
+            or x.setback
+            or x.guarded
+            or p.no_late_boost
+            and x.hour == 23
+        )
         and max(rates[i + 1 :], default=x.price) - x.price >= max(0.01, p.spread)
         for i, x in enumerate(slots)
     ]
@@ -182,6 +190,8 @@ def optimize(m, initial, slots, p, previous, hold):
                     and not (prior > base and (x.external or late or x.away or x.setback))
                 ):
                     choices = (prior,)
+                elif x.returning:
+                    choices = (neutral,)
                 else:
                     choices = sorted(actions)
                 for target in choices:
@@ -303,6 +313,12 @@ def optimize(m, initial, slots, p, previous, hold):
         if slots[0].guarded
         else "floor drying"
         if slots[0].drying
+        else "return heating"
+        if slots[0].returning and target == bases[0]
+        else "away"
+        if slots[0].away and target == bases[0]
+        else "night"
+        if slots[0].setback and target == bases[0]
         else "preheating"
         if target > bases[0]
         else "using stored heat"

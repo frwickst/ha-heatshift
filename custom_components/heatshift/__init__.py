@@ -3,6 +3,7 @@
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.helpers.event import async_track_utc_time_change
 
+from . import presence
 from .const import DOMAIN, PLATFORMS
 from .control import journal
 from .house import house
@@ -61,6 +62,7 @@ async def async_remove_entry(hass, entry):
         async with shared.lock:
             await shared.store.async_remove()
             shared.appliances = []
+            shared.presence = presence.automatic()
             shared.values = None
         async with shared.prediction_lock:
             await shared.prediction_store.async_remove()

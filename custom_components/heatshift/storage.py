@@ -66,6 +66,25 @@ class Journal:
             db.execute("INSERT OR REPLACE INTO record VALUES ('sources',?)", (encoded,))
             return {k: json.loads(v) for k, v in db.execute("SELECT name,value FROM record")}
 
+    def recent_changes(self, now):
+        """Summarize consecutive recommendations, without implying a relay switched."""
+        with self.connect() as db:
+            rows = db.execute(
+                """SELECT ts,detail FROM decisions WHERE ts BETWEEN ? AND ?
+                AND ts>coalesce((SELECT CAST(value AS INTEGER) FROM record WHERE name='since'),0)
+                ORDER BY ts""",
+                (now - 86400, now),
+            ).fetchall()
+        changes = []
+        last = None
+        for ts, detail in rows:
+            row = json.loads(detail)
+            item = {key: row.get(key) for key in ("status", "target", "action", "phase", "away")}
+            if last is None or ts - last > 900 or changes[-1]["decision"] != item:
+                changes.append(dict(at=ts, decision=item))
+            last = ts
+        return changes[-8:][::-1]
+
     def save(self, key, value):
         with self.connect() as db:
             db.execute(

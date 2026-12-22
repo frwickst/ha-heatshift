@@ -22,6 +22,9 @@ def run(folder):
     quotes = {ts: 9 + ((ts - start) // 3600 * 11) % 16 for ts in range(start, end, 900)}
     values = {ts: 1000 + (ts // 3600 * 317) % 2500 for ts in range(start - 7 * 86400, now, 300)}
     fixture.update(
+        household=dict(
+            plan=dict(mode="auto", follow=False, start=None, end=None, lead=0), occupied=True
+        ),
         appliances=[],
         defaults=PREFERENCES,
         factory=PREFERENCES,
@@ -111,6 +114,7 @@ def run(folder):
               r.sources[msg.key]=msg.entity_id
               return true
             }
+            if(msg.type==="heatshift/presence"){window.stay=msg;return true}
             if(msg.type==="heatshift/master"){window.gate=msg.enabled;return msg.enabled}
             if(msg.type==="heatshift/appliances"){r.appliances=msg.items;window.loads=msg.items;return true}
             if(msg.type==="heatshift/defaults"){r.defaults=msg.settings;return true}
@@ -187,6 +191,26 @@ def run(folder):
         page.locator(".timing").screenshot(path=folder / "plan-320.png")
         page.evaluate("""() => {
             const panel=document.querySelector("heatshift-panel")
+            const now=Math.floor(panel.r.now/900)*900, base=panel.zone.settings.base
+            window.oldHouse=panel.r.household
+            panel.r.household={plan:{mode:"vacation",smart:true,start:now-7200,end:now+14400,lead:3}}
+            panel.zone.data={action:"away",status:"controlling",away:true,
+              arrival:{start:now+7200,end:now+14400,air:21,probe:base-.1,method:"smart"},
+              schedule:Array.from({length:24},(_,i)=>({at:now+i*900,away:i<8,target:base-(i<8?1:0)}))}
+            panel.r.history.changes=["away","using stored heat","maintaining"].map((action,i)=>({
+                at:now-3600*(i+1),decision:{action,target:[base-1,base-.5,base][i],status:"controlling"}
+            }))
+            panel.render()
+        }""")
+        page.locator("#decisions summary").click()
+        assert "Expected at" in page.locator(".arrival").inner_text()
+        assert page.locator(".logrow").count() == 3
+        assert page.locator(".timing").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        page.locator(".timing").screenshot(path=folder / "return-320.png")
+        page.evaluate("""() => {
+            const panel=document.querySelector("heatshift-panel")
+            panel.r.household=window.oldHouse
+            delete panel.r.history.changes
             panel.zone.data=window.original
             panel.render()
         }""")
@@ -233,7 +257,65 @@ def run(folder):
         page.once("dialog", lambda dialog: dialog.accept())
         toggle.click()
         page.locator("[role=switch][aria-checked=true]").wait_for()
+        for mode in ("home", "away", "auto", "vacation"):
+            page.locator(f"[data-action=stay-{mode}]").click()
+            form = page.locator("#stay")
+            if mode != "auto":
+                assert form.locator("select").bounding_box()["height"] >= 44
+            if mode == "vacation":
+                form.locator("[name=end]").fill("2031-02-25T18:00")
+                form.locator("[name=lead]").select_option("0")
+                form.locator("[name=smart]").check()
+                assert form.locator("[name=lead]").input_value() == "2"
+                form.locator("[name=lead]").select_option("3")
+            if mode == "away":
+                form.locator("[name=hours]").select_option("4")
+            if mode == "auto":
+                form.locator("[name=follow]").check()
+                form.locator("[name=delay]").select_option("60")
+            assert form.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+            form.locator(".primary").click()
+            sent = page.evaluate("window.stay.settings")
+            assert sent["mode"] == mode
+            if mode == "vacation":
+                assert sent["smart"] and sent["lead"] == 3 and sent["end"] == "2031-02-25T18:00"
+            if mode == "away":
+                assert sent["hours"] == 4
+            if mode == "auto":
+                assert sent["follow"] and sent["delay"] == 60
         for width in [1440, 1024, 768, 390, 320]:
+            page.set_viewport_size(dict(width=width, height=920))
+            page.locator(".roomtile").first.wait_for()
+            for selector in (".housebar", ".glance", ".staytabs"):
+                assert page.locator(selector).evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+            if width in (1440, 390):
+                page.evaluate("""() => {
+                  const panel=document.querySelector("heatshift-panel")
+                  window.oldZones=panel.r.zones
+                  panel.r.zones=structuredClone(window.oldZones)
+                  panel.r.household.plan.follow=true
+                  panel.r.zones.forEach((z,i)=>{
+                    z.armed=i===0||i===2
+                    z.data.status=z.armed?"controlling":"learning"
+                    z.data.observed_target=z.settings.base
+                    z.away_target=z.settings.base-1
+                    z.data.schedule=[{at:panel.r.now,target:z.settings.base},{at:panel.r.now+7200,target:z.settings.base-.5}]
+                  })
+                  panel.render()
+                }""")
+                page.evaluate("document.querySelector('heatshift-panel').scrollTop=0")
+                page.screenshot(path=folder / f"household-{width}.png")
+                page.locator("[data-action=stay-vacation]").click()
+                page.locator("#stay [name=start]").fill("2031-02-19T13:00")
+                page.locator("#stay [name=end]").fill("2031-02-25T18:00")
+                page.locator("#stay [name=smart]").check()
+                page.locator(".staydialog").screenshot(path=folder / f"vacation-{width}.png")
+                page.locator(".dismiss").first.click()
+                page.evaluate("""() => {
+                  const panel=document.querySelector("heatshift-panel")
+                  panel.r.zones=window.oldZones
+                  panel.render()
+                }""")
             page.set_viewport_size(dict(width=width, height=950))
             page.locator("[data-action=settings]").click()
             assert page.locator("main").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
@@ -252,7 +334,7 @@ def run(folder):
             page.locator('[data-action="past"]').click()
             for days in [7, 30, 1]:
                 page.locator(f'[data-action="days-{days}"]').click()
-                page.locator("svg").wait_for()
+                page.locator("#plot svg").wait_for()
             page.locator("#relay-info summary").click()
             assert "6.70¢" in page.locator("#relay-info").inner_text()
             assert "matched cycles" in page.locator("#relay-info").inner_text()
@@ -267,14 +349,14 @@ def run(folder):
                 page.locator(f'[data-action="{action}"]').click()
                 if action == "past":
                     page.locator("#metric").select_option("plan_cost")
-                    page.locator("svg").press("Home")
+                    page.locator("#plot svg").press("Home")
                     assert "HeatShift" in page.locator("#detail").inner_text()
                     page.locator("#metric").select_option("cost")
                 else:
                     assert "4 + 4" not in page.locator("main").inner_text()
                 for metric in ["probe", "price", "outside", "energy", "cost"]:
                     page.locator("#metric").select_option(metric)
-                    page.locator("svg").press("ArrowLeft")
+                    page.locator("#plot svg").press("ArrowLeft")
                     assert page.locator("main").evaluate("el=>el.scrollWidth<=el.clientWidth+1"), (
                         width,
                         metric,

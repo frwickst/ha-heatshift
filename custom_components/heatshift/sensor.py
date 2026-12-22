@@ -261,6 +261,7 @@ class Reading(ZoneEntity, SensorEntity):
             return {
                 "schedule": d.get("schedule", []),
                 "zone": self.coordinator.cfg["name"],
+                "arrival": d.get("arrival"),
                 "base": self.coordinator.cfg["base"],
                 "kind": self.coordinator.cfg["kind"],
                 **{
@@ -272,6 +273,8 @@ class Reading(ZoneEntity, SensorEntity):
             return {
                 "forecast_available": self.coordinator.data.get("weather", False),
                 "control_enabled": self.coordinator.armed,
+                "household_mode": self.coordinator.data.get("household_mode"),
+                "away": self.coordinator.data.get("away"),
                 "kind": self.coordinator.cfg["kind"],
             }
         return None

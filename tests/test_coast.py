@@ -59,6 +59,9 @@ def test_shift_priced_recovery():
         dict(slots=horizon([-1] * 3 + [-30] * 20)),
         dict(curve=replace(CURVE, bounds=(18, 24, -20, -10))),
         dict(slots=[replace(x, guarded=True) for x in SLOTS]),
+        dict(slots=[replace(x, returning=True) for x in SLOTS]),
+        dict(slots=[replace(x, returning=i == 3) for i, x in enumerate(SLOTS)]),
+        dict(slots=[replace(x, drying=True) for x in SLOTS]),
     ],
 )
 def test_no_pause(changes):

@@ -12,7 +12,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
-from . import comparison, evidence, external, learning, recovery, tariff
+from . import comparison, evidence, external, learning, presence, recovery, tariff
 from .calibration import from_recorder
 from .coast import assess
 from .const import DEFAULTS, DOMAIN, SOURCES
@@ -23,7 +23,7 @@ from .house import house
 from .inputs import backfill, policy, quote_map, read, supports, weather_points
 from .observer import Observer
 from .pause import Pause, capable
-from .planner import ACTIVE, MODES, make_slots, plan
+from .planner import ACTIVE, MODES, make_slots
 from .savings import readiness, review_required
 from .thermal import STEP, Validation, fit, initial, number, quarters, validate
 
@@ -165,6 +165,7 @@ class Zone(DataUpdateCoordinator):
         self.cutoff = meta.get("since", 0)
         self.archive = []
         self.allow_backfill = not self.cutoff
+        self.return_started = meta.get("return_started")
         self.owned = meta.get("owned")
         self.pause.record = meta.get("pause")
         self.mode = meta.get("mode", "learning")
@@ -760,6 +761,8 @@ class Zone(DataUpdateCoordinator):
                 else x
                 for x in slots
             ]
+        context = presence.household(self.hass, house(self.hass).presence, ts)
+        slots = presence.apply(slots, context, bool(cfg.get("home")))
         slots = self.external.slots(slots)
         # Fail closed when any required input or evidence is lost.
         block = ""
@@ -882,6 +885,10 @@ class Zone(DataUpdateCoordinator):
             "pause_status": "select Savings"
             if self.mode != "savings"
             else block or "waiting for inputs",
+            "household_mode": presence.phase(context["plan"], ts),
+            "away": (slots[0].away or self.mode == "away") and not slots[0].drying
+            if slots
+            else None,
             "probe": obs.probe,
             "air": obs.air,
             "error": v.mae,
@@ -960,9 +967,22 @@ class Zone(DataUpdateCoordinator):
                 data["published_quarters"] = len(slots)
                 decision = await self.work(tariff.preview, model, state, slots, pol, self.response)
             else:
-                decision = await self.work(
-                    plan, model, state, slots, pol, profile, obs.target, hold
+                slots, decision, arrival = await self.work(
+                    presence.return_plan,
+                    model,
+                    state,
+                    slots,
+                    pol,
+                    profile,
+                    obs.target,
+                    hold,
+                    context,
+                    self.return_started,
                 )
+                if arrival:
+                    data.update(arrival=arrival, away=slots[0].away and not slots[0].drying)
+                    if data["away"] and data["household_mode"] == "return":
+                        data["household_mode"] = "vacation"
             if profile == "savings":
                 idle = obs.watts <= 5 if obs.watts is not None else obs.demand == 0
                 prior = prior_duty(rowset, ts, pol.rated_w)
@@ -980,6 +1000,12 @@ class Zone(DataUpdateCoordinator):
                     max(hold, 1 if int(when.timestamp()) - start >= 60 else 0),
                 )
                 data.update(details)
+                if arrival and "probe" in arrival:
+                    actual = decision.states[(arrival["end"] - start) // STEP - 1]
+                    arrival.update(
+                        probe=round(actual.probe, 1),
+                        air=round(actual.air, 1) if actual.air is not None else None,
+                    )
                 if self.pause.cooldown > ts:
                     data["pause_status"] = "recovering"
             data.update(
@@ -1013,6 +1039,12 @@ class Zone(DataUpdateCoordinator):
             ):
                 async with self.control_lock:
                     await self.apply(ts, obs, pol, data)
+                if self.armed and slots[0].returning:
+                    # Once the return period starts, never send this room back
+                    # to Away because a later forecast looks slightly cheaper.
+                    if not self.return_started or self.return_started["trip"] != context["plan"]:
+                        self.return_started = dict(trip=context["plan"], at=start)
+                        await self.work(self.db.save, "return_started", self.return_started)
                 if not self.pause.record:
                     data["status"] = self.notice or ("controlling" if self.armed else "advisory")
             if (

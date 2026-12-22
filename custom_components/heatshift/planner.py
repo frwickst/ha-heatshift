@@ -103,6 +103,7 @@ class Slot:
     day_average: float | None = None
     external: bool = False
     drying: bool = False
+    returning: bool = False
 
 
 def epoch(text):
@@ -294,9 +295,20 @@ def plan(
             elif (
                 left > 0
                 and last in actions
-                and not (last > base and (slot.external or p.no_late_boost and slot.hour == 23))
+                and not (
+                    last > base
+                    and (
+                        slot.external
+                        or slot.away
+                        or slot.setback
+                        or p.no_late_boost
+                        and slot.hour == 23
+                    )
+                )
             ):
                 allowed = [last]
+            elif slot.returning:
+                allowed = [base]
             else:
                 allowed = [base]
                 if varying:
@@ -413,6 +425,8 @@ def plan(
         if slots[0].drying
         else "external heat"
         if slots[0].external and target == p.base
+        else "return heating"
+        if slots[0].returning and target == bases[0]
         else "away"
         if mode == "away" or slots[0].away
         else "night"
@@ -455,7 +469,9 @@ def recovery_paths(ranked, slots, bases, p, mode, locked):
     def free(i, j):
         if prefix and prefix[-1] != p.base and 0 < i < minimum:
             return False
-        return all(not (x.external or x.drying or x.away or x.setback) for x in slots[i:j])
+        return all(
+            not (x.external or x.drying or x.returning or x.away or x.setback) for x in slots[i:j]
+        )
 
     for length in sorted({minimum, max(minimum, 8), max(minimum, 16), max(minimum, 24)}):
         eligible = []

@@ -16,7 +16,12 @@ def off_path(c, m, s, slots, p, decision, start, prior, cfg):
         return results
     for j in range(min(c.horizon, len(slots) - start)):
         i = start + j
-        if slots[i].guarded or not c.supported(s, slots[i]):
+        if (
+            slots[i].returning
+            or slots[i].drying
+            or slots[i].guarded
+            or not c.supported(s, slots[i])
+        ):
             break
         s = c.advance(m, s, slots[i], prior if j == 0 else 0)
         buffer = max(c.margins[j], cfg["pause_buffer"])
@@ -41,6 +46,7 @@ def assess(m, initial, slots, p, d, c, prior, cfg, hold=0):
     def skip(status):
         return d, {**meta, "pause_status": status}
 
+    protected = [i for i, x in enumerate(slots) if x.returning or x.drying]
     if slots and slots[0].external:
         return skip("external heat")
     if p.kind == "heat_pump":
@@ -109,6 +115,9 @@ def assess(m, initial, slots, p, d, c, prior, cfg, hold=0):
                 # A higher floor setting must stay inside the existing charge envelope.
                 if any(
                     x.away
+                    or x.returning
+                    or x.external
+                    or x.drying
                     or x.setback
                     or x.guarded
                     or x.price + p.spread > prices[i]
@@ -136,6 +145,9 @@ def assess(m, initial, slots, p, d, c, prior, cfg, hold=0):
                 end = i + length
                 if end + max(4, c.lag) > n or not peak[end - 1]:
                     break
+                # Finish the entire catch-up period before the return window.
+                if any(i <= j < end + max(4, c.lag) for j in protected):
+                    break
                 skipped = sum(original[i:end])
                 if i == 0 and cfg.get("idle_now"):
                     # Do not credit an already idle first quarter with avoided energy.
@@ -153,6 +165,14 @@ def assess(m, initial, slots, p, d, c, prior, cfg, hold=0):
                         break
                     trajectory.append(s)
                 if len(trajectory) != n:
+                    continue
+                # No colder arrival due to an earlier pause, even if the
+                # house would recover by the end of tomorrow's forecast.
+                if any(
+                    trajectory[j].probe < d.states[j].probe - 1e-6
+                    or room(trajectory[j], p) < room(d.states[j], p) - 1e-6
+                    for j in protected
+                ):
                     continue
                 # Budget for replacing all shifted energy. Never count a warmer
                 # start or an unpaid end-of-plan heat deficit as free savings.

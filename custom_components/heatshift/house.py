@@ -7,6 +7,7 @@ import asyncio
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers.storage import Store
 
+from . import presence
 from .const import DEFAULTS, DOMAIN, SAVINGS
 from .inputs import quote_map
 from .thermal import number
@@ -126,6 +127,7 @@ class House:
         self.prediction_lock = asyncio.Lock()
         self.predictions = None
         self.appliances = []
+        self.presence = presence.automatic()
         self.lock = asyncio.Lock()
         self.values = None
         self.defaults = PREFERENCES.copy()
@@ -139,6 +141,7 @@ class House:
                 return
             saved = await self.store.async_load()
             if saved is not None:
+                self.presence = saved.get("presence", presence.automatic())
                 self.appliances = saved.get("appliances", [])
                 self.values = saved.get("sources", saved)
                 self.defaults = {**PREFERENCES, **saved.get("defaults", {})}
@@ -238,7 +241,12 @@ class House:
         self.updating = True
         try:
             await self.store.async_save(
-                {"sources": sources, "defaults": defaults, "appliances": self.appliances}
+                dict(
+                    sources=sources,
+                    defaults=defaults,
+                    appliances=self.appliances,
+                    presence=self.presence,
+                )
             )
             self.values = sources
             self.defaults = defaults

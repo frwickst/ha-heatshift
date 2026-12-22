@@ -1,5 +1,7 @@
 """Local admin view. No thermostat service calls or remote assets."""
 
+from zoneinfo import ZoneInfo
+
 import voluptuous as vol
 from homeassistant.components import panel_custom
 from homeassistant.components import websocket_api as ws
@@ -7,14 +9,14 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from . import external, relay
+from . import external, presence, relay
 from .comparison import audit, forecast_check, recorded, totals
 from .const import DOMAIN
 from .dashboard import dashboard
 from .energy import interval, rating, summary
 from .house import KEYS, LIMITS, PREFERENCES, house, overrides, settings, validate_defaults
 from .inputs import policy, supports
-from .planner import Policy
+from .planner import Policy, Slot, base_for
 from .runtime import master
 from .thermal import number
 
@@ -70,7 +72,9 @@ def zones(hass):
 
 
 def detail(z):
+    p = policy(z.cfg, z.climate) if z.climate else None
     return dict(
+        away_target=base_for(p, Slot(0, 0, 0, 0, away=True), "balanced") if p else None,
         id=z.entry.entry_id,
         name=z.cfg["name"],
         kind=z.cfg["kind"],
@@ -89,6 +93,7 @@ def detail(z):
         external=external.settings(z.cfg),
         thermostat=z.cfg["thermostat"],
         room_sensor=z.cfg.get("air"),
+        occupancy_sensor=z.cfg.get("home"),
         air_on_change=bool(z.cfg.get("air") and z.cfg["air"] == z.cfg.get("air_on_change")),
         settings={k: z.cfg[k] for k in EDIT if k in z.cfg},
         data={**z.data, **z.observer.readings()},
@@ -97,7 +102,7 @@ def detail(z):
             "sensor", DOMAIN, f"{z.entry.entry_id}_relay_w"
         ),
         overrides=sorted(overrides(settings(z.entry))),
-        step=policy(z.cfg, z.climate).step if z.climate else 0.5,
+        step=p.step if p else 0.5,
     )
 
 
@@ -121,6 +126,7 @@ async def overview(hass, connection, msg):
     )
     shared = house(hass)
     if shared.values is not None:
+        result["household"] = presence.household(hass, shared.presence, now)
         result["sources"] = shared.values
         result["appliances"] = shared.appliances
         result["defaults"] = shared.defaults
@@ -138,6 +144,7 @@ async def overview(hass, connection, msg):
             history, rows, now - 86400 * days, now, rating(z.cfg, z.calibration), p, ledger
         )
         graph = result["history"]
+        graph["changes"] = await z.work(z.db.recent_changes, now)
         pairs = await z.work(recorded, z.db, graph["start"], now)
         graph["comparison"] = totals(pairs)
         audit_start = min(graph["start"], now - 14 * 86400)
@@ -367,9 +374,47 @@ async def set_appliances(hass, connection, msg):
             connection.send_error(msg["id"], "invalid_settings", str(exc))
             return
         await shared.store.async_save(
-            dict(sources=shared.values, defaults=shared.defaults, appliances=msg["items"])
+            dict(
+                sources=shared.values,
+                defaults=shared.defaults,
+                appliances=msg["items"],
+                presence=shared.presence,
+            )
         )
         shared.appliances = msg["items"]
+    connection.send_result(msg["id"], True)
+
+
+@ws.websocket_command(
+    {
+        "type": DOMAIN + "/presence",
+        vol.Required("previous"): dict,
+        vol.Required("settings"): dict,
+    }
+)
+@ws.require_admin
+@ws.async_response
+async def set_presence(hass, connection, msg):
+    shared = house(hass)
+    async with shared.lock:
+        now = int(dt_util.utcnow().timestamp())
+        if shared.values is None or msg["previous"] != presence.current(shared.presence, now):
+            connection.send_error(msg["id"], "stale", "Household mode changed. Refresh and retry.")
+            return
+        try:
+            plan = presence.configure(msg["settings"], now, ZoneInfo(hass.config.time_zone))
+        except ValueError as exc:
+            connection.send_error(msg["id"], "invalid_settings", str(exc))
+            return
+        await shared.store.async_save(
+            dict(
+                sources=shared.values,
+                defaults=shared.defaults,
+                appliances=shared.appliances,
+                presence=plan,
+            )
+        )
+        shared.presence = plan
     connection.send_result(msg["id"], True)
 
 
@@ -382,6 +427,7 @@ async def setup_panel(hass):
         set_defaults,
         guided_learning,
         set_appliances,
+        set_presence,
     ):
         ws.async_register_command(hass, handler)
     await panel_custom.async_register_panel(
@@ -390,6 +436,6 @@ async def setup_panel(hass):
         "heatshift-panel",
         sidebar_title="HeatShift",
         sidebar_icon="mdi:heating-coil",
-        module_url="/heatshift-assets/heating-panel.js?v=1.17.2",
+        module_url="/heatshift-assets/heating-panel.js?v=1.18.0",
         require_admin=True,
     )
